@@ -19,15 +19,20 @@ import {
   TableHeader,
   TableRow,
 } from '@client/src/components/ui/table';
-import { fmtNumber, fmtPct, fmtSignedPct } from '@client/src/lib/format';
+import { fmtMoney, fmtPct, fmtSignedPct } from '@client/src/lib/format';
 import { cn } from '@client/src/lib/utils';
 import type {
   RegressionResultItem,
   RegressionRunDetail,
+  RegressionSummary,
 } from '@shared/api.interface';
 import {
   fmtDateTime,
+  formatMetricValue,
+  formatRMultiple,
   getRegressionStatusMeta,
+  getSampleLabel,
+  getWindowModeLabel,
   type RegressionStatusMeta,
 } from './regression-display';
 import {
@@ -65,8 +70,34 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
   const statusMeta: RegressionStatusMeta = getRegressionStatusMeta(
     detail.status,
   );
-  const returnClassName: string =
-    metrics.avgReturnPct >= 0 ? 'text-status-gain' : 'text-status-loss';
+
+  const summary: RegressionSummary | null = detail.summary;
+  const windowCount: number = summary ? summary.windowCount : metrics.windowCount;
+  const avgWindowReturnPct: number = summary
+    ? summary.avgWindowReturnPct
+    : metrics.avgReturnPct;
+  const medianWindowReturnPct: number = summary
+    ? summary.medianWindowReturnPct
+    : metrics.medianReturnPct;
+  const compoundedReturnPct: number = summary
+    ? summary.compoundedReturnPct
+    : metrics.compoundedReturnPct;
+  const positiveWindowPct: number = summary
+    ? summary.positiveWindowRate
+    : metrics.positiveRatioPct;
+  const avgSharpeText: string = summary
+    ? formatMetricValue(summary.avgWindowSharpeRatio)
+    : formatMetricValue(metrics.avgSharpe);
+  const avgReturnClassName: string =
+    avgWindowReturnPct >= 0 ? 'text-status-gain' : 'text-status-loss';
+  const compoundedClassName: string =
+    compoundedReturnPct >= 0 ? 'text-status-gain' : 'text-status-loss';
+  const inSampleAvgReturnPct: number | null =
+    summary?.inSampleAvgReturnPct ?? null;
+  const outOfSampleAvgReturnPct: number | null =
+    summary?.outOfSampleAvgReturnPct ?? null;
+  const showSampleTiles: boolean =
+    inSampleAvgReturnPct !== null || outOfSampleAvgReturnPct !== null;
 
   return (
     <section className="rise space-y-6">
@@ -80,7 +111,9 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
               <span>
                 窗口 {detail.windowDays} 天 · 步长 {detail.stepDays} 天
               </span>
+              <span>{getWindowModeLabel(detail.windowMode)}</span>
               <span>{detail.resultCount} 个窗口</span>
+              <span>引擎 v{detail.engineVersion}</span>
               <span>创建于 {fmtDateTime(detail.createdAt)}</span>
             </p>
           </div>
@@ -102,26 +135,32 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
         ) : null}
 
         <div
-          className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6"
+          className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
           data-ai-section-type="card-stat"
         >
+          <MetricTile label="窗口数" value={String(windowCount)} />
           <MetricTile
-            label="窗口数"
-            value={String(metrics.windowCount)}
+            label="算术平均窗口收益"
+            value={fmtSignedPct(avgWindowReturnPct)}
+            valueClassName={avgReturnClassName}
           />
           <MetricTile
-            label="平均收益率"
-            value={fmtSignedPct(metrics.avgReturnPct)}
-            valueClassName={returnClassName}
+            label="中位数窗口收益"
+            value={fmtSignedPct(medianWindowReturnPct)}
+            valueClassName={
+              medianWindowReturnPct >= 0 ? 'text-status-gain' : 'text-status-loss'
+            }
+          />
+          <MetricTile
+            label="组合复利收益"
+            value={fmtSignedPct(compoundedReturnPct)}
+            valueClassName={compoundedClassName}
           />
           <MetricTile
             label="正收益窗口占比"
-            value={fmtPct(metrics.positiveRatioPct, 1)}
+            value={fmtPct(positiveWindowPct, 1)}
           />
-          <MetricTile
-            label="平均夏普比率"
-            value={fmtNumber(metrics.avgSharpe)}
-          />
+          <MetricTile label="平均夏普比率" value={avgSharpeText} />
           <MetricTile
             label="平均最大回撤"
             value={fmtPct(metrics.avgMaxDrawdownPct)}
@@ -130,7 +169,53 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
             label="最大单窗口回撤"
             value={fmtPct(metrics.maxSingleDrawdownPct)}
           />
+          {showSampleTiles ? (
+            <MetricTile
+              label="样本内平均收益"
+              value={
+                inSampleAvgReturnPct !== null
+                  ? fmtSignedPct(inSampleAvgReturnPct)
+                  : '—'
+              }
+              valueClassName={
+                inSampleAvgReturnPct !== null && inSampleAvgReturnPct < 0
+                  ? 'text-status-loss'
+                  : 'text-status-gain'
+              }
+            />
+          ) : null}
+          {showSampleTiles ? (
+            <MetricTile
+              label="样本外平均收益"
+              value={
+                outOfSampleAvgReturnPct !== null
+                  ? fmtSignedPct(outOfSampleAvgReturnPct)
+                  : '—'
+              }
+              valueClassName={
+                outOfSampleAvgReturnPct !== null && outOfSampleAvgReturnPct < 0
+                  ? 'text-status-loss'
+                  : 'text-status-gain'
+              }
+            />
+          ) : null}
         </div>
+
+        {summary?.overlapping ? (
+          <Alert variant="warning" className="mt-4">
+            <AlertCircle />
+            <AlertDescription>
+              <p>
+                窗口互相重叠：算术平均窗口收益 ≠ 组合复利收益，不应视为独立样本
+              </p>
+              {summary.note ? <p>{summary.note}</p> : null}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        {summary && !summary.overlapping && summary.note ? (
+          <p className="mt-3 text-xs text-muted-foreground">{summary.note}</p>
+        ) : null}
       </div>
 
       <div className="rounded-lg border border-border bg-card p-5">
@@ -174,21 +259,38 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead>窗口区间</TableHead>
+                  <TableHead>样本</TableHead>
                   <TableHead className="text-right">区间收益率</TableHead>
                   <TableHead className="text-right">胜率</TableHead>
                   <TableHead className="text-right">夏普比率</TableHead>
+                  <TableHead className="text-right">盈亏比</TableHead>
+                  <TableHead className="text-right">平均R</TableHead>
                   <TableHead className="text-right">最大回撤</TableHead>
                   <TableHead className="text-right">交易次数</TableHead>
+                  <TableHead className="text-right">交易成本</TableHead>
                   <TableHead className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {results.map((item: RegressionResultItem) => {
                   const gain: boolean = item.totalReturnPct >= 0;
+                  const outOfSample: boolean = item.sample === 'out_of_sample';
                   return (
                     <TableRow key={item.id}>
                       <TableCell className="tnum">
                         {item.windowStart} ~ {item.windowEnd}
+                      </TableCell>
+                      <TableCell>
+                        <span
+                          className={cn(
+                            'inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[11px] font-medium',
+                            outOfSample
+                              ? 'border-primary/30 bg-accent text-primary'
+                              : 'border-border bg-muted text-muted-foreground',
+                          )}
+                        >
+                          {getSampleLabel(item.sample)}
+                        </span>
                       </TableCell>
                       <TableCell
                         className={cn(
@@ -202,13 +304,22 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
                         {fmtPct(item.winRate, 1)}
                       </TableCell>
                       <TableCell className="tnum text-right">
-                        {fmtNumber(item.sharpeRatio)}
+                        {formatMetricValue(item.sharpeRatio)}
+                      </TableCell>
+                      <TableCell className="tnum text-right">
+                        {formatMetricValue(item.profitFactor)}
+                      </TableCell>
+                      <TableCell className="tnum text-right">
+                        {formatRMultiple(item.avgRMultiple)}
                       </TableCell>
                       <TableCell className="tnum text-right">
                         {fmtPct(item.maxDrawdownPct)}
                       </TableCell>
                       <TableCell className="tnum text-right">
                         {item.totalTrades}
+                      </TableCell>
+                      <TableCell className="tnum text-right">
+                        {fmtMoney(item.totalCosts)}
                       </TableCell>
                       <TableCell className="text-right">
                         {item.backtestRunId ? (

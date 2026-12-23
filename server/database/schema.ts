@@ -117,6 +117,31 @@ export const fileAttachmentArray = customType<{
   },
 });
 
+export const marketDataMeta = pgTable("market_data_meta", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  symbol: varchar("symbol", { length: 32 }).notNull().unique(),
+  source: varchar("source", { length: 32 }).notNull(),
+  adjustmentMethod: varchar("adjustment_method", { length: 32 }).notNull().default('raw'),
+  firstDate: date("first_date"),
+  lastDate: date("last_date"),
+  barCount: integer("bar_count").notNull().default(0),
+  checksum: varchar("checksum", { length: 64 }).notNull(),
+  lastDownloadedAt: customTimestamptz("last_downloaded_at", { precision: 3 }),
+  lastError: text("last_error"),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`CASE
+    WHEN (current_setting('app.user_id'::text, true) = ''::text) THEN NULL`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`CASE
+    WHEN (current_setting('app.user_id'::text, true) = ''::text) THEN NULL`),
+}, (table) => [
+  uniqueIndex("market_data_meta_symbol_key").on(table.symbol),
+]);
+
 export const regressionResult = pgTable("regression_result", {
   id: uuid("id").primaryKey().defaultRandom(),
   regressionId: uuid("regression_id").notNull(),
@@ -128,6 +153,10 @@ export const regressionResult = pgTable("regression_result", {
   sharpeRatio: numeric("sharpe_ratio").notNull().default('0'),
   maxDrawdownPct: numeric("max_drawdown_pct").notNull().default('0'),
   totalTrades: integer("total_trades").notNull().default(0),
+  sample: varchar("sample", { length: 16 }).notNull().default('in_sample'),
+  avgRMultiple: numeric("avg_r_multiple").notNull().default('0'),
+  profitFactor: numeric("profit_factor").notNull().default('0'),
+  totalCosts: numeric("total_costs").notNull().default('0'),
   // System field: Creation time (auto-filled, do not modify)
   createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
   // System field: Creator (auto-filled, do not modify)
@@ -151,6 +180,17 @@ export const regressionRun = pgTable("regression_run", {
   stepDays: integer("step_days").notNull().default(20),
   status: varchar("status", { length: 20 }).notNull().default('completed'),
   errorMessage: text("error_message"),
+  windowMode: varchar("window_mode", { length: 24 }).notNull().default('rolling'),
+  engineVersion: varchar("engine_version", { length: 16 }).notNull().default('1.0'),
+  warmupBars: integer("warmup_bars").notNull().default(0),
+  /**
+   * @type { windowMode: string, inSampleRatio: number }
+   */
+  config: jsonb("config").notNull().default('{}'),
+  /**
+   * @type { avgWindowReturnPct: number, compoundedReturnPct: number, windowCount: number }
+   */
+  summary: jsonb("summary").notNull().default('{}'),
   // System field: Creation time (auto-filled, do not modify)
   createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
   // System field: Creator (auto-filled, do not modify)
@@ -219,6 +259,37 @@ export const backtestRun = pgTable("backtest_run", {
    * @type { emaFast: number, emaMid: number, emaSlow: number, riskPerTrade: number, maxExposure: number, allowShort: boolean }
    */
   paramsSnapshot: jsonb("params_snapshot").notNull().default('{}'),
+  engineVersion: varchar("engine_version", { length: 16 }).notNull().default('1.0'),
+  strategyVersion: varchar("strategy_version", { length: 16 }).notNull().default('1.0'),
+  executionMode: varchar("execution_mode", { length: 20 }).notNull().default('same_close'),
+  /**
+   * @type { commissionPerOrder: number, commissionPct: number, slippagePct: number, spreadPct: number, borrowRateAnnualPct: number, riskFreeRatePct: number }
+   */
+  costAssumptions: jsonb("cost_assumptions").notNull().default('{}'),
+  /**
+   * @type { mode: string, fillsAt: string, sameBarRule: string, gapRule: string }
+   */
+  executionAssumptions: jsonb("execution_assumptions").notNull().default('{}'),
+  /**
+   * @type { totalReturnPct: number, cagrPct: number | null, sharpeRatio: number | "Infinity" | null, profitFactor: number | "Infinity" | null }
+   */
+  metrics: jsonb("metrics").notNull().default('{}'),
+  grossProfit: numeric("gross_profit").notNull().default('0'),
+  netProfit: numeric("net_profit").notNull().default('0'),
+  totalCommission: numeric("total_commission").notNull().default('0'),
+  totalSlippage: numeric("total_slippage").notNull().default('0'),
+  totalBorrowCost: numeric("total_borrow_cost").notNull().default('0'),
+  totalCosts: numeric("total_costs").notNull().default('0'),
+  grossReturnPct: numeric("gross_return_pct").notNull().default('0'),
+  netReturnPct: numeric("net_return_pct").notNull().default('0'),
+  dataSource: varchar("data_source", { length: 32 }).notNull(),
+  adjustmentMethod: varchar("adjustment_method", { length: 32 }).notNull(),
+  datasetChecksum: varchar("dataset_checksum", { length: 64 }).notNull(),
+  warmupBars: integer("warmup_bars").notNull().default(0),
+  /**
+   * @type string[]
+   */
+  warnings: jsonb("warnings").notNull().default('[]'),
   // System field: Creation time (auto-filled, do not modify)
   createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
   // System field: Creator (auto-filled, do not modify)
@@ -243,6 +314,11 @@ export const priceData = pgTable("price_data", {
   low: numeric("low").notNull(),
   close: numeric("close").notNull(),
   volume: bigint("volume", { mode: 'number' }).notNull().default(0),
+  adjustedClose: numeric("adjusted_close"),
+  splitFactor: numeric("split_factor").notNull().default('0'),
+  dividend: numeric("dividend").notNull().default('0'),
+  dataSource: varchar("data_source", { length: 32 }).notNull().default('CSV'),
+  adjustmentMethod: varchar("adjustment_method", { length: 32 }).notNull().default('raw'),
   // System field: Creation time (auto-filled, do not modify)
   createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
   // System field: Creator (auto-filled, do not modify)
@@ -279,6 +355,7 @@ export const strategy = pgTable("strategy", {
    * @type { anchorLookback?: number, emaConvergePct?: number, volumeSpikeRatio?: number }
    */
   params: jsonb("params").notNull().default('{}'),
+  version: varchar("version", { length: 16 }).notNull().default('1.0'),
   // System field: Creation time (auto-filled, do not modify)
   createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
   // System field: Creator (auto-filled, do not modify)
@@ -294,6 +371,7 @@ export const strategy = pgTable("strategy", {
 // table aliases
 export const backtestRunTable = backtestRun;
 export const backtestTradeTable = backtestTrade;
+export const marketDataMetaTable = marketDataMeta;
 export const priceDataTable = priceData;
 export const regressionResultTable = regressionResult;
 export const regressionRunTable = regressionRun;

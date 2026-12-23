@@ -3,7 +3,15 @@ import dayjs from 'dayjs';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, type SubmitHandler } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertCircle, CalendarIcon, Loader2, Play } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CalendarIcon,
+  ChevronDown,
+  Loader2,
+  Play,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { z } from 'zod';
 import { logger } from '@lark-apaas/client-toolkit/logger';
@@ -18,6 +26,11 @@ import {
   CardHeader,
   CardTitle,
 } from '@client/src/components/ui/card';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@client/src/components/ui/collapsible';
 import {
   Form,
   FormControl,
@@ -41,11 +54,17 @@ import {
 } from '@client/src/components/ui/select';
 import { extractErrorMessage } from '@client/src/lib/api-error';
 import { fmtDate } from '@client/src/lib/format';
-import type {
-  BacktestRunDetail,
-  CreateBacktestRequest,
-  Strategy,
-  SymbolSummary,
+import {
+  DEFAULT_COST_ASSUMPTIONS,
+  EXECUTION_MODE_HINTS,
+  EXECUTION_MODE_LABELS,
+  EXECUTION_MODES,
+  isExecutionMode,
+  type BacktestRunDetail,
+  type CreateBacktestRequest,
+  type ExecutionMode,
+  type Strategy,
+  type SymbolSummary,
 } from '@shared/api.interface';
 import { useCreateBacktest } from './useBacktests';
 
@@ -53,6 +72,15 @@ interface RunBacktestCardProps {
   strategies: Strategy[];
   symbols: SymbolSummary[];
 }
+
+const nonNegativeNumber = (label: string) =>
+  z.string().refine(
+    (text: string): boolean => {
+      const value: number = Number(text);
+      return text.trim() !== '' && Number.isFinite(value) && value >= 0;
+    },
+    `${label}必须为不小于 0 的数值`,
+  );
 
 const runBacktestSchema = z
   .object({
@@ -67,6 +95,15 @@ const runBacktestSchema = z
       },
       '初始资金必须大于 0',
     ),
+    executionMode: z.enum(EXECUTION_MODES),
+    costs: z.object({
+      commissionPerOrder: nonNegativeNumber('每笔佣金'),
+      commissionPct: nonNegativeNumber('佣金比例'),
+      slippagePct: nonNegativeNumber('滑点'),
+      spreadPct: nonNegativeNumber('买卖价差'),
+      borrowRateAnnualPct: nonNegativeNumber('借券年化利率'),
+      riskFreeRatePct: nonNegativeNumber('无风险利率'),
+    }),
   })
   .refine(
     (values): boolean =>
@@ -79,10 +116,63 @@ const runBacktestSchema = z
 type RunBacktestFormValues = z.input<typeof runBacktestSchema>;
 type RunBacktestFormOutput = z.output<typeof runBacktestSchema>;
 
+type CostFieldName =
+  | 'commissionPerOrder'
+  | 'commissionPct'
+  | 'slippagePct'
+  | 'spreadPct'
+  | 'borrowRateAnnualPct'
+  | 'riskFreeRatePct';
+
+interface CostFieldConfig {
+  name: CostFieldName;
+  label: string;
+  hint: string;
+}
+
+const COST_FIELDS: CostFieldConfig[] = [
+  {
+    name: 'commissionPerOrder',
+    label: '每笔佣金（美元）',
+    hint: '按订单收取的固定佣金',
+  },
+  {
+    name: 'commissionPct',
+    label: '佣金比例（%）',
+    hint: '按成交金额计提的佣金百分比',
+  },
+  {
+    name: 'slippagePct',
+    label: '滑点（%/次）',
+    hint: '每次成交的滑点成本，默认 0.05',
+  },
+  {
+    name: 'spreadPct',
+    label: '买卖价差（%）',
+    hint: '按买卖价差计提的成交成本',
+  },
+  {
+    name: 'borrowRateAnnualPct',
+    label: '借券年化（%）',
+    hint: '做空持仓的年化借券费率',
+  },
+  {
+    name: 'riskFreeRatePct',
+    label: '无风险利率（%）',
+    hint: '用于夏普 / 索提诺等比率计算',
+  },
+];
+
+const executionHint = (mode: string): string => {
+  if (isExecutionMode(mode)) return EXECUTION_MODE_HINTS[mode];
+  return '';
+};
+
 const RunBacktestCard = ({ strategies, symbols }: RunBacktestCardProps) => {
   const navigate = useNavigate();
   const createMutation = useCreateBacktest();
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [costsOpen, setCostsOpen] = useState<boolean>(false);
 
   const defaultStrategy: Strategy | undefined =
     strategies.find((item: Strategy): boolean => item.isDefault) ??
@@ -97,6 +187,15 @@ const RunBacktestCard = ({ strategies, symbols }: RunBacktestCardProps) => {
       startDate: defaultSymbol ? fmtDate(defaultSymbol.startDate) : '',
       endDate: defaultSymbol ? fmtDate(defaultSymbol.endDate) : '',
       initialCapital: '100000',
+      executionMode: 'next_open',
+      costs: {
+        commissionPerOrder: String(DEFAULT_COST_ASSUMPTIONS.commissionPerOrder),
+        commissionPct: String(DEFAULT_COST_ASSUMPTIONS.commissionPct),
+        slippagePct: String(DEFAULT_COST_ASSUMPTIONS.slippagePct),
+        spreadPct: String(DEFAULT_COST_ASSUMPTIONS.spreadPct),
+        borrowRateAnnualPct: String(DEFAULT_COST_ASSUMPTIONS.borrowRateAnnualPct),
+        riskFreeRatePct: String(DEFAULT_COST_ASSUMPTIONS.riskFreeRatePct),
+      },
     },
   });
 
@@ -126,6 +225,15 @@ const RunBacktestCard = ({ strategies, symbols }: RunBacktestCardProps) => {
       startDate: values.startDate,
       endDate: values.endDate,
       initialCapital: Number(values.initialCapital),
+      executionMode: values.executionMode,
+      costs: {
+        commissionPerOrder: Number(values.costs.commissionPerOrder),
+        commissionPct: Number(values.costs.commissionPct),
+        slippagePct: Number(values.costs.slippagePct),
+        spreadPct: Number(values.costs.spreadPct),
+        borrowRateAnnualPct: Number(values.costs.borrowRateAnnualPct),
+        riskFreeRatePct: Number(values.costs.riskFreeRatePct),
+      },
     };
     createMutation.mutate(payload, {
       onSuccess: (detail: BacktestRunDetail): void => {
@@ -430,7 +538,119 @@ const RunBacktestCard = ({ strategies, symbols }: RunBacktestCardProps) => {
                   </FormItem>
                 )}
               />
+
+              <FormField
+                control={form.control}
+                name="executionMode"
+                render={({ field }) => {
+                  const hint: string = executionHint(field.value);
+                  const isSameClose: boolean = field.value === 'same_close';
+                  return (
+                    <FormItem className="sm:col-span-2">
+                      <FormLabel>执行模式</FormLabel>
+                      <Select value={field.value} onValueChange={field.onChange}>
+                        <FormControl>
+                          <SelectTrigger
+                            ref={field.ref}
+                            onBlur={field.onBlur}
+                            className="w-full"
+                          >
+                            <SelectValue placeholder="请选择执行模式" />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          {EXECUTION_MODES.map((mode: ExecutionMode) => (
+                            <SelectItem key={mode} value={mode}>
+                              {EXECUTION_MODE_LABELS[mode]}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {hint ? (
+                        <p className="text-xs text-muted-foreground">{hint}</p>
+                      ) : null}
+                      {isSameClose ? (
+                        <Alert variant="warning" className="mt-1">
+                          <AlertTriangle />
+                          <AlertDescription>
+                            含前视偏差，仅研究对照：信号与成交都发生在同一收盘价，实盘无法复现该成交价。
+                          </AlertDescription>
+                        </Alert>
+                      ) : null}
+                      <FormMessage />
+                    </FormItem>
+                  );
+                }}
+              />
             </div>
+
+            <Collapsible
+              open={costsOpen}
+              onOpenChange={setCostsOpen}
+              className="rounded-md border border-border bg-muted/20"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                <div className="space-y-0.5">
+                  <h3 className="flex items-center gap-1.5 text-sm font-medium">
+                    <SlidersHorizontal className="h-4 w-4 text-muted-foreground" />
+                    交易成本假设
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    默认佣金为 0、单次滑点 0.05%，可按实际券商费率与借贷成本调整
+                  </p>
+                </div>
+                <CollapsibleTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label={
+                      costsOpen ? '收起交易成本假设' : '展开交易成本假设'
+                    }
+                  >
+                    {costsOpen ? '收起' : '展开'}
+                    <ChevronDown
+                      className={
+                        costsOpen
+                          ? 'h-4 w-4 rotate-180 transition-transform'
+                          : 'h-4 w-4 transition-transform'
+                      }
+                    />
+                  </Button>
+                </CollapsibleTrigger>
+              </div>
+              <CollapsibleContent>
+                <div className="grid gap-4 border-t border-border px-4 py-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {COST_FIELDS.map((item: CostFieldConfig) => (
+                    <FormField
+                      key={item.name}
+                      control={form.control}
+                      name={`costs.${item.name}`}
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{item.label}</FormLabel>
+                          <FormControl>
+                            <Input
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="any"
+                              placeholder="0"
+                              className="tnum"
+                              {...field}
+                            />
+                          </FormControl>
+                          <p className="text-xs text-muted-foreground">
+                            {item.hint}
+                          </p>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  ))}
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
 
             <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
               <Button type="submit" disabled={createMutation.isPending}>

@@ -2,17 +2,39 @@ import { BadRequestException, Inject, Injectable, NotFoundException } from '@nes
 import { PG_DATABASE, type PostgresJsDatabase } from '@lark-apaas/fullstack-nestjs-core';
 import { asc, desc, eq } from 'drizzle-orm';
 import { backtestRun, backtestTrade } from '@server/database/schema';
-import type {
-  BacktestParamsSnapshot,
-  BacktestRunDetail,
-  BacktestRunSummary,
-  BacktestTrade,
-  EquityPoint,
-  Strategy,
+import {
+  CURRENT_ENGINE_VERSION,
+  DEFAULT_COST_ASSUMPTIONS,
+  isExecutionMode,
+  STRATEGY_VERSION,
+  type BacktestAccounting,
+  type BacktestParamsSnapshot,
+  type BacktestRunDetail,
+  type BacktestRunSummary,
+  type BacktestTrade,
+  type CompareBenchmarksRequest,
+  type CompareBenchmarksResponse,
+  type ComparisonRow,
+  type EngineCostAssumptions,
+  type EquityPoint,
+  type ExecutionAssumptions,
+  type ExecutionMode,
+  type MetricValue,
+  type PerformanceMetrics,
+  type Strategy,
 } from '@shared/api.interface';
 import { StrategiesService } from '@server/modules/strategies/strategies.service';
-import { DataImportService } from '@server/modules/data-import/data-import.service';
-import { runBacktest, type EngineParams, type EngineResult } from './backtest-engine';
+import {
+  DataImportService,
+  isSyntheticData,
+} from '@server/modules/data-import/data-import.service';
+import {
+  DEFAULT_ENGINE_COSTS,
+  runBacktest,
+  type EngineOptions,
+  type EngineParams,
+  type EngineResult,
+} from './backtest-engine';
 
 type RunRow = typeof backtestRun.$inferSelect;
 type TradeRow = typeof backtestTrade.$inferSelect;
@@ -23,6 +45,45 @@ export interface ExecuteBacktestInput {
   startDate: string;
   endDate: string;
   initialCapital?: number;
+  executionMode?: ExecutionMode;
+  costs?: Partial<EngineCostAssumptions>;
+  persist?: boolean;
+}
+
+const COST_LIMITS: Record<keyof EngineCostAssumptions, number> = {
+  commissionPerOrder: 100,
+  commissionPct: 5,
+  slippagePct: 5,
+  spreadPct: 10,
+  borrowRateAnnualPct: 100,
+  riskFreeRatePct: 30,
+};
+
+export function sanitizeCosts(
+  input?: Partial<EngineCostAssumptions> | null,
+): EngineCostAssumptions {
+  const merged: EngineCostAssumptions = {
+    ...DEFAULT_COST_ASSUMPTIONS,
+    ...(input ?? {}),
+  };
+  const keys = Object.keys(COST_LIMITS) as (keyof EngineCostAssumptions)[];
+  for (const key of keys) {
+    const value = Number(merged[key]);
+    if (!Number.isFinite(value) || value < 0) {
+      throw new BadRequestException(`交易成本参数 ${key} 不合法`);
+    }
+    if (value > COST_LIMITS[key]) {
+      throw new BadRequestException(`交易成本参数 ${key} 超出合理范围`);
+    }
+    merged[key] = value;
+  }
+  return merged;
+}
+
+function resolveExecutionMode(raw?: string | null): ExecutionMode {
+  if (!raw) return 'next_open';
+  if (isExecutionMode(raw)) return raw;
+  throw new BadRequestException('执行模式仅支持 next_open 或 same_close');
 }
 
 function toEngineParams(strategy: Strategy): BacktestParamsSnapshot {
@@ -81,7 +142,7 @@ function parseParamsSnapshot(raw: unknown): BacktestParamsSnapshot {
   };
   if (raw && typeof raw === 'object') {
     const obj = raw as Record<string, unknown>;
-    const keys: (
+    type NumericParamKey =
       | 'emaFast'
       | 'emaMid'
       | 'emaSlow'
@@ -94,8 +155,8 @@ function parseParamsSnapshot(raw: unknown): BacktestParamsSnapshot {
       | 'trimAtR'
       | 'trimPct'
       | 'anchorLookback'
-      | 'emaConvergePct'
-    )[] = [
+      | 'emaConvergePct';
+    const keys: NumericParamKey[] = [
       'emaFast',
       'emaMid',
       'emaSlow',
@@ -119,7 +180,74 @@ function parseParamsSnapshot(raw: unknown): BacktestParamsSnapshot {
   return fallback;
 }
 
+function isPerformanceMetrics(raw: unknown): raw is PerformanceMetrics {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    typeof obj.totalTrades === 'number' &&
+    typeof obj.totalReturnPct === 'number' &&
+    Array.isArray(obj.monthlyReturns) &&
+    Array.isArray(obj.annualReturns)
+  );
+}
+
+function parseMetrics(raw: unknown): PerformanceMetrics | null {
+  return isPerformanceMetrics(raw) ? raw : null;
+}
+
+function parseCostAssumptions(raw: unknown): EngineCostAssumptions | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.slippagePct !== 'number') return null;
+  return {
+    commissionPerOrder: Number(obj.commissionPerOrder ?? 0),
+    commissionPct: Number(obj.commissionPct ?? 0),
+    slippagePct: Number(obj.slippagePct ?? 0),
+    spreadPct: Number(obj.spreadPct ?? 0),
+    borrowRateAnnualPct: Number(obj.borrowRateAnnualPct ?? 0),
+    riskFreeRatePct: Number(obj.riskFreeRatePct ?? 0),
+  };
+}
+
+function parseExecutionAssumptions(raw: unknown): ExecutionAssumptions | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.mode !== 'string' || typeof obj.fillsAt !== 'string') return null;
+  return {
+    mode: isExecutionMode(obj.mode) ? obj.mode : 'next_open',
+    fillsAt: obj.fillsAt,
+    stopAndTrimSameBar: String(obj.stopAndTrimSameBar ?? ''),
+    gapRule: String(obj.gapRule ?? ''),
+    entryStopRule: String(obj.entryStopRule ?? ''),
+    finalBarRule: String(obj.finalBarRule ?? ''),
+    costModel: String(obj.costModel ?? ''),
+    warmupBars: Number(obj.warmupBars ?? 0),
+  };
+}
+
+function parseWarnings(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item: unknown): item is string => typeof item === 'string');
+}
+
+function resolveMetric(
+  metrics: PerformanceMetrics | null,
+  key: 'profitFactor' | 'sharpeRatio',
+  legacyValue: number,
+  totalTrades: number,
+): MetricValue {
+  if (metrics) return metrics[key];
+  if (key === 'profitFactor') {
+    if (legacyValue >= 999) return 'Infinity';
+    if (legacyValue === 0 && totalTrades === 0) return null;
+    return legacyValue;
+  }
+  return legacyValue;
+}
+
 function mapRunSummary(row: RunRow): BacktestRunSummary {
+  const metrics = parseMetrics(row.metrics);
+  const totalTrades = row.totalTrades;
   return {
     id: row.id,
     strategyId: row.strategyId,
@@ -133,11 +261,14 @@ function mapRunSummary(row: RunRow): BacktestRunSummary {
     winRate: Number(row.winRate),
     avgWinPct: Number(row.avgWinPct),
     avgLossPct: Number(row.avgLossPct),
-    profitFactor: Number(row.profitFactor),
-    sharpeRatio: Number(row.sharpeRatio),
+    profitFactor: resolveMetric(metrics, 'profitFactor', Number(row.profitFactor), totalTrades),
+    sharpeRatio: resolveMetric(metrics, 'sharpeRatio', Number(row.sharpeRatio), totalTrades),
     maxDrawdownPct: Number(row.maxDrawdownPct),
-    totalTrades: row.totalTrades,
+    totalTrades,
     status: row.status,
+    engineVersion: row.engineVersion ?? '1.0',
+    strategyVersion: row.strategyVersion ?? '1.0',
+    executionMode: isExecutionMode(row.executionMode) ? row.executionMode : 'same_close',
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -158,6 +289,36 @@ function mapTrade(row: TradeRow): BacktestTrade {
   };
 }
 
+function buildExecutionAssumptions(
+  mode: ExecutionMode,
+  warmupBars: number,
+  costs: EngineCostAssumptions,
+  stopPctMin: number,
+  stopPctMax: number,
+): ExecutionAssumptions {
+  const fillsAt =
+    mode === 'next_open'
+      ? 'T 日收盘后生成信号；T+1 开盘价（含滑点与半价差）成交；跳空穿越止损按开盘价成交'
+      : 'T 日收盘生成信号并在同一收盘价成交（存在前视偏差，仅供历史对照）';
+  return {
+    mode,
+    fillsAt,
+    stopAndTrimSameBar: '同一根日线同时触及止损与 3R 减仓价时，保守假设先触发止损',
+    gapRule: '开盘跳空穿越止损/减仓价时按开盘价成交，不按理论价成交',
+    entryStopRule: `T+1 开盘价若已跌破（做空为已突破）预设止损则放弃该笔入场；否则按实际成交价重算止损距离并限制在 [${stopPctMin}%, ${stopPctMax}%] 区间（超出上限则收紧止损），风险预算不变`,
+    finalBarRule:
+      mode === 'next_open'
+        ? '最后一个交易日生成的信号不执行（没有后续成交K线）'
+        : '最后一日收盘信号可成交（历史对照模式）',
+    costModel: `滑点 ${costs.slippagePct}%/次执行；买卖价差按半价差 ${costs.spreadPct / 2}%/边单边计一次（不与滑点重复计算）；佣金每笔 $${costs.commissionPerOrder} + 名义金额 ${costs.commissionPct}%；做空借券费年化 ${costs.borrowRateAnnualPct}%；无风险利率 ${costs.riskFreeRatePct}%`,
+    warmupBars,
+  };
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 @Injectable()
 export class BacktestService {
   constructor(
@@ -172,25 +333,83 @@ export class BacktestService {
     }
     const strategy: Strategy = await this.strategiesService.get(input.strategyId);
     const symbol = input.symbol.trim().toUpperCase();
-    const bars = await this.dataImportService.getBars(
-      symbol,
-      input.startDate,
-      input.endDate,
+    const executionMode = resolveExecutionMode(input.executionMode);
+    const costs = sanitizeCosts(input.costs);
+    const paramsSnapshot: BacktestParamsSnapshot = toEngineParams(strategy);
+    const engineParams: EngineParams = { ...paramsSnapshot };
+    const initialCapital = input.initialCapital ?? 100000;
+    if (!(initialCapital >= 1000)) {
+      throw new BadRequestException('初始资金需不少于 1000 美元');
+    }
+
+    const warmupNeeded = Math.max(
+      strategy.emaSlow + 1,
+      21,
+      paramsSnapshot.anchorLookback,
     );
-    if (bars.length === 0) {
+    const { bars, warmupCount, mainCount } =
+      await this.dataImportService.getBarsWithWarmup(
+        symbol,
+        input.startDate,
+        input.endDate,
+        warmupNeeded,
+      );
+    if (mainCount === 0) {
       throw new BadRequestException('该区间没有行情数据，请先在数据管理中导入');
     }
     const requiredBars = Math.max(strategy.emaSlow + 1, 21);
     if (bars.length < requiredBars) {
       throw new BadRequestException(
-        `数据不足，至少需要 ${requiredBars} 个交易日（当前 ${bars.length} 个）`,
+        `数据不足，至少需要 ${requiredBars} 个交易日（当前 ${bars.length} 个，含预热 ${warmupCount} 个）`,
       );
     }
 
-    const paramsSnapshot: BacktestParamsSnapshot = toEngineParams(strategy);
-    const engineParams: EngineParams = { ...paramsSnapshot };
-    const initialCapital = input.initialCapital ?? 100000;
-    const result: EngineResult = runBacktest(bars, engineParams, initialCapital);
+    const engineCosts = { ...DEFAULT_ENGINE_COSTS, ...costs };
+    const options: EngineOptions = {
+      executionMode,
+      costs: engineCosts,
+      tradeStartDate: input.startDate,
+      tradeEndDate: input.endDate,
+    };
+    const result: EngineResult = runBacktest(
+      bars,
+      engineParams,
+      initialCapital,
+      options,
+    );
+
+    const datasetInfo = await this.dataImportService.getDatasetInfo(symbol, bars);
+    const warnings: string[] = [...result.warnings];
+    if (isSyntheticData(symbol, datasetInfo.source)) {
+      warnings.push('合成数据（Synthetic Data — For Functional Testing Only），不代表真实市场表现');
+    }
+    if (warmupCount < strategy.emaSlow) {
+      warnings.push(
+        `预热数据不足：指标需要 ${strategy.emaSlow} 个交易日预热，当前仅有 ${warmupCount} 个`,
+      );
+    }
+    const executionAssumptions = buildExecutionAssumptions(
+      executionMode,
+      warmupCount,
+      costs,
+      paramsSnapshot.stopPctMin,
+      paramsSnapshot.stopPctMax,
+    );
+
+    if (input.persist === false) {
+      return this.buildTransientDetail({
+        strategy,
+        symbol,
+        initialCapital,
+        paramsSnapshot,
+        executionMode,
+        costs,
+        executionAssumptions,
+        datasetInfo,
+        warnings,
+        result,
+      });
+    }
 
     const inserted = await this.db
       .insert(backtestRun)
@@ -198,21 +417,44 @@ export class BacktestService {
         strategyId: strategy.id,
         strategyName: strategy.name,
         symbol,
-        startDate: bars[0].tradeDate,
-        endDate: bars[bars.length - 1].tradeDate,
+        startDate: input.startDate,
+        endDate: input.endDate,
         initialCapital: String(initialCapital),
         finalEquity: String(result.finalEquity),
         totalReturnPct: String(result.totalReturnPct),
         winRate: String(result.winRate),
         avgWinPct: String(result.avgWinPct),
         avgLossPct: String(result.avgLossPct),
-        profitFactor: String(result.profitFactor),
-        sharpeRatio: String(result.sharpeRatio),
+        profitFactor: String(
+          typeof result.profitFactor === 'number' ? result.profitFactor : 0,
+        ),
+        sharpeRatio: String(
+          typeof result.sharpeRatio === 'number' ? result.sharpeRatio : 0,
+        ),
         maxDrawdownPct: String(result.maxDrawdownPct),
         totalTrades: result.totalTrades,
         status: 'completed',
         equityCurve: result.equityCurve,
         paramsSnapshot,
+        engineVersion: CURRENT_ENGINE_VERSION,
+        strategyVersion: strategy.version ?? STRATEGY_VERSION,
+        executionMode,
+        costAssumptions: costs,
+        executionAssumptions,
+        metrics: result.metrics,
+        grossProfit: String(result.metrics.grossProfit),
+        netProfit: String(result.metrics.netProfit),
+        totalCommission: String(result.metrics.totalCommission),
+        totalSlippage: String(result.metrics.totalSlippage),
+        totalBorrowCost: String(result.metrics.totalBorrowCost),
+        totalCosts: String(result.metrics.totalCosts),
+        grossReturnPct: String(result.metrics.grossReturnPct),
+        netReturnPct: String(result.metrics.netReturnPct),
+        dataSource: datasetInfo.source,
+        adjustmentMethod: datasetInfo.adjustmentMethod,
+        datasetChecksum: datasetInfo.checksum,
+        warmupBars: warmupCount,
+        warnings,
       })
       .returning();
     const runRow: RunRow = inserted[0];
@@ -230,20 +472,95 @@ export class BacktestService {
       rMultiple: String(t.rMultiple),
       exitReason: t.exitReason,
     }));
-    let tradeRows: TradeRow[] = [];
     if (tradeValues.length > 0) {
-      tradeRows = await this.db
-        .insert(backtestTrade)
-        .values(tradeValues)
-        .returning();
+      await this.db.insert(backtestTrade).values(tradeValues);
     }
 
+    return this.getDetail(runRow.id);
+  }
+
+  private buildTransientDetail(args: {
+    strategy: Strategy;
+    symbol: string;
+    initialCapital: number;
+    paramsSnapshot: BacktestParamsSnapshot;
+    executionMode: ExecutionMode;
+    costs: EngineCostAssumptions;
+    executionAssumptions: ExecutionAssumptions;
+    datasetInfo: { source: string; adjustmentMethod: string; checksum: string; isSynthetic: boolean };
+    warnings: string[];
+    result: EngineResult;
+  }): BacktestRunDetail {
+    const { result } = args;
+    const trades: BacktestTrade[] = result.trades.map(
+      (t, index: number): BacktestTrade => ({
+        id: `transient-${index}`,
+        entryDate: t.entryDate,
+        exitDate: t.exitDate,
+        entryPrice: t.entryPrice,
+        exitPrice: t.exitPrice,
+        direction: t.direction,
+        quantity: t.quantity,
+        pnl: t.pnl,
+        returnPct: t.returnPct,
+        rMultiple: t.rMultiple,
+        exitReason: t.exitReason,
+      }),
+    );
+    const sumTradePnl = round2(
+      trades.reduce((acc: number, t: BacktestTrade) => acc + t.pnl, 0),
+    );
+    const difference = round2(
+      result.finalEquity - args.initialCapital - sumTradePnl,
+    );
     return {
-      ...mapRunSummary(runRow),
-      errorMessage: runRow.errorMessage ?? null,
-      equityCurve: parseEquityCurve(runRow.equityCurve),
-      paramsSnapshot: parseParamsSnapshot(runRow.paramsSnapshot),
-      trades: tradeRows.map(mapTrade),
+      id: 'transient',
+      strategyId: args.strategy.id,
+      strategyName: args.strategy.name,
+      symbol: args.symbol,
+      startDate: args.result.equityCurve[0]?.date ?? '',
+      endDate:
+        args.result.equityCurve[args.result.equityCurve.length - 1]?.date ?? '',
+      initialCapital: args.initialCapital,
+      finalEquity: result.finalEquity,
+      totalReturnPct: result.totalReturnPct,
+      winRate: result.winRate,
+      avgWinPct: result.avgWinPct,
+      avgLossPct: result.avgLossPct,
+      profitFactor: result.profitFactor,
+      sharpeRatio: result.sharpeRatio,
+      maxDrawdownPct: result.maxDrawdownPct,
+      totalTrades: result.totalTrades,
+      status: 'completed',
+      engineVersion: CURRENT_ENGINE_VERSION,
+      strategyVersion: args.strategy.version ?? STRATEGY_VERSION,
+      executionMode: args.executionMode,
+      createdAt: new Date().toISOString(),
+      errorMessage: null,
+      equityCurve: result.equityCurve,
+      paramsSnapshot: args.paramsSnapshot,
+      trades,
+      metrics: result.metrics,
+      costAssumptions: args.costs,
+      executionAssumptions: args.executionAssumptions,
+      dataSource: args.datasetInfo.source,
+      adjustmentMethod: args.datasetInfo.adjustmentMethod,
+      datasetChecksum: args.datasetInfo.checksum,
+      warmupBars: args.executionAssumptions.warmupBars,
+      warnings: args.warnings,
+      grossProfit: result.metrics.grossProfit,
+      netProfit: result.metrics.netProfit,
+      totalCommission: result.metrics.totalCommission,
+      totalSlippage: result.metrics.totalSlippage,
+      totalBorrowCost: result.metrics.totalBorrowCost,
+      totalCosts: result.metrics.totalCosts,
+      grossReturnPct: result.metrics.grossReturnPct,
+      netReturnPct: result.metrics.netReturnPct,
+      accounting: {
+        sumTradePnl,
+        difference,
+        reconciled: Math.abs(difference) <= Math.max(0.05, trades.length * 0.01),
+      },
     };
   }
 
@@ -271,12 +588,42 @@ export class BacktestService {
       .from(backtestTrade)
       .where(eq(backtestTrade.runId, id))
       .orderBy(asc(backtestTrade.entryDate));
+    const trades = tradeRows.map(mapTrade);
+    const sumTradePnl = round2(
+      trades.reduce((acc: number, t: BacktestTrade) => acc + t.pnl, 0),
+    );
+    const initialCapital = Number(runRow.initialCapital);
+    const finalEquity = Number(runRow.finalEquity);
+    const difference = round2(finalEquity - initialCapital - sumTradePnl);
+    const perTradeTolerance = Math.max(0.05, trades.length * 0.01);
+    const accounting: BacktestAccounting = {
+      sumTradePnl,
+      difference,
+      reconciled: Math.abs(difference) <= perTradeTolerance,
+    };
     return {
       ...mapRunSummary(runRow),
       errorMessage: runRow.errorMessage ?? null,
       equityCurve: parseEquityCurve(runRow.equityCurve),
       paramsSnapshot: parseParamsSnapshot(runRow.paramsSnapshot),
-      trades: tradeRows.map(mapTrade),
+      trades,
+      metrics: parseMetrics(runRow.metrics),
+      costAssumptions: parseCostAssumptions(runRow.costAssumptions),
+      executionAssumptions: parseExecutionAssumptions(runRow.executionAssumptions),
+      dataSource: runRow.dataSource ?? '',
+      adjustmentMethod: runRow.adjustmentMethod ?? '',
+      datasetChecksum: runRow.datasetChecksum ?? '',
+      warmupBars: runRow.warmupBars ?? 0,
+      warnings: parseWarnings(runRow.warnings),
+      grossProfit: Number(runRow.grossProfit ?? 0),
+      netProfit: Number(runRow.netProfit ?? 0),
+      totalCommission: Number(runRow.totalCommission ?? 0),
+      totalSlippage: Number(runRow.totalSlippage ?? 0),
+      totalBorrowCost: Number(runRow.totalBorrowCost ?? 0),
+      totalCosts: Number(runRow.totalCosts ?? 0),
+      grossReturnPct: Number(runRow.grossReturnPct ?? 0),
+      netReturnPct: Number(runRow.netReturnPct ?? 0),
+      accounting,
     };
   }
 
@@ -291,5 +638,125 @@ export class BacktestService {
     }
     await this.db.delete(backtestTrade).where(eq(backtestTrade.runId, id));
     await this.db.delete(backtestRun).where(eq(backtestRun.id, id));
+  }
+
+  async compareBenchmarks(
+    request: CompareBenchmarksRequest,
+  ): Promise<CompareBenchmarksResponse> {
+    const symbols = Array.from(
+      new Set(request.symbols.map((s: string) => s.trim().toUpperCase()).filter(Boolean)),
+    );
+    if (symbols.length === 0) {
+      throw new BadRequestException('请至少选择一个标的');
+    }
+    if (symbols.length > 20) {
+      throw new BadRequestException('单次对比最多 20 个标的');
+    }
+    if (request.startDate > request.endDate) {
+      throw new BadRequestException('开始日期不能晚于结束日期');
+    }
+    await this.strategiesService.get(request.strategyId);
+
+    const spyReturn = await this.dataImportService.getBenchmarkReturn(
+      'SPY',
+      request.startDate,
+      request.endDate,
+    );
+    const qqqReturn = await this.dataImportService.getBenchmarkReturn(
+      'QQQ',
+      request.startDate,
+      request.endDate,
+    );
+    const missingBenchmarks: string[] = [];
+    if (spyReturn === null) missingBenchmarks.push('SPY');
+    if (qqqReturn === null) missingBenchmarks.push('QQQ');
+    const warnings: string[] = [];
+    if (spyReturn === null || qqqReturn === null) {
+      warnings.push(
+        `缺少基准 ${missingBenchmarks.join('/')} 在所选区间的行情数据，请先在数据管理下载基准 ETF`,
+      );
+    }
+
+    const rows: ComparisonRow[] = [];
+    for (const symbol of symbols) {
+      try {
+        const detail = await this.execute({
+          strategyId: request.strategyId,
+          symbol,
+          startDate: request.startDate,
+          endDate: request.endDate,
+          initialCapital: request.initialCapital,
+          executionMode: request.executionMode,
+          costs: request.costs,
+          persist: request.persistRuns !== false,
+        });
+        const bars = await this.dataImportService.getBars(
+          symbol,
+          request.startDate,
+          request.endDate,
+          true,
+        );
+        const buyHoldReturnPct =
+          bars.length >= 2 && bars[0].close > 0
+            ? ((bars[bars.length - 1].close / bars[0].close - 1) * 100)
+            : 0;
+      const synthetic = isSyntheticData(symbol, detail.dataSource);
+        rows.push({
+          symbol,
+          startDate: bars[0]?.tradeDate ?? request.startDate,
+          endDate: bars[bars.length - 1]?.tradeDate ?? request.endDate,
+          strategyReturnPct: detail.totalReturnPct,
+          buyHoldReturnPct: round2(buyHoldReturnPct),
+          spyReturnPct: spyReturn === null ? null : round2(spyReturn),
+          qqqReturnPct: qqqReturn === null ? null : round2(qqqReturn),
+          cagrPct: detail.metrics?.cagrPct ?? null,
+          maxDrawdownPct: detail.maxDrawdownPct,
+          sharpeRatio: detail.sharpeRatio,
+          profitFactor: detail.profitFactor,
+          winRate: detail.winRate,
+          avgRMultiple: detail.metrics?.avgRMultiple ?? 0,
+          totalTrades: detail.totalTrades,
+          totalCosts: detail.totalCosts,
+          capitalExposurePct: detail.metrics?.capitalExposurePct ?? 0,
+          timeInMarketPct: detail.metrics?.timeInMarketPct ?? 0,
+          runId: detail.id,
+          dataSource: detail.dataSource,
+          isSynthetic: synthetic,
+          error: null,
+        });
+      } catch (error) {
+        rows.push({
+          symbol,
+          startDate: request.startDate,
+          endDate: request.endDate,
+          strategyReturnPct: 0,
+          buyHoldReturnPct: 0,
+          spyReturnPct: spyReturn === null ? null : round2(spyReturn),
+          qqqReturnPct: qqqReturn === null ? null : round2(qqqReturn),
+          cagrPct: null,
+          maxDrawdownPct: 0,
+          sharpeRatio: null,
+          profitFactor: null,
+          winRate: 0,
+          avgRMultiple: 0,
+          totalTrades: 0,
+          totalCosts: 0,
+          capitalExposurePct: 0,
+          timeInMarketPct: 0,
+          runId: null,
+          dataSource: '',
+          isSynthetic: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    return {
+      rows,
+      benchmarkStartDate: request.startDate,
+      benchmarkEndDate: request.endDate,
+      missingBenchmarks,
+      warnings,
+    };
   }
 }

@@ -2,12 +2,15 @@ import React from 'react';
 import {
   AlertTriangle,
   Database,
+  Download,
+  Eye,
   Loader2,
   RefreshCw,
   Trash2,
   Upload,
 } from 'lucide-react';
 
+import { Badge } from '@client/src/components/ui/badge';
 import { Button } from '@client/src/components/ui/button';
 import { Card } from '@client/src/components/ui/card';
 import {
@@ -29,12 +32,16 @@ import {
 } from '@client/src/components/ui/table';
 import { extractErrorMessage } from '@client/src/lib/api-error';
 import { fmtDate } from '@client/src/lib/format';
+import { ADJUSTMENT_METHOD_LABELS, SYNTHETIC_LABEL } from '@shared/api.interface';
 import type { SymbolSummary } from '@shared/api.interface';
 import { useSymbols } from './useData';
 
 interface SymbolsCardProps {
+  selectedSymbol: string | null;
+  onSelectSymbol: (symbol: string) => void;
   onRequestDelete: (symbol: string) => void;
   onGoUpload: () => void;
+  onGoDownload: () => void;
 }
 
 const SKELETON_ROWS: number[] = [0, 1, 2, 3, 4];
@@ -44,6 +51,11 @@ function fmtClose(value: number): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 4,
   });
+}
+
+function adjustmentLabel(method: string): string {
+  const label: string | undefined = ADJUSTMENT_METHOD_LABELS[method];
+  return label ?? method;
 }
 
 const SymbolsTableSkeleton: React.FC = () => {
@@ -75,8 +87,11 @@ const SymbolsTableSkeleton: React.FC = () => {
 };
 
 const SymbolsCard: React.FC<SymbolsCardProps> = ({
+  selectedSymbol,
+  onSelectSymbol,
   onRequestDelete,
   onGoUpload,
+  onGoDownload,
 }) => {
   const { data, isLoading, isError, error, refetch, isFetching } = useSymbols();
   const items: SymbolSummary[] = data?.items ?? [];
@@ -142,25 +157,36 @@ const SymbolsCard: React.FC<SymbolsCardProps> = ({
               </EmptyMedia>
               <EmptyTitle>还没有行情数据</EmptyTitle>
               <EmptyDescription>
-                上传包含历史 OHLCV 的 CSV 文件，导入后即可在这里管理并用于回测。
+                下载历史行情或上传包含 OHLCV 的 CSV 文件，导入后即可在这里预览与管理。
               </EmptyDescription>
             </EmptyHeader>
             <EmptyContent>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onGoUpload}
-              >
-                <Upload className="h-4 w-4" />
-                去上传 CSV
-              </Button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onGoDownload}
+                >
+                  <Download className="h-4 w-4" />
+                  去下载行情
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onGoUpload}
+                >
+                  <Upload className="h-4 w-4" />
+                  去上传 CSV
+                </Button>
+              </div>
             </EmptyContent>
           </Empty>
         ) : null}
 
         {!isLoading && !isError && items.length > 0 ? (
-          <div className="overflow-hidden rounded-md border border-border">
+          <div className="overflow-x-auto rounded-md border border-border">
             <Table>
               <TableHeader className="bg-muted/50">
                 <TableRow className="hover:bg-transparent">
@@ -185,38 +211,85 @@ const SymbolsCard: React.FC<SymbolsCardProps> = ({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {items.map((item: SymbolSummary) => (
-                  <TableRow key={item.symbol}>
-                    <TableCell className="font-medium">
-                      {item.symbol}
-                    </TableCell>
-                    <TableCell className="tnum text-right">
-                      {item.barCount.toLocaleString('en-US')}
-                    </TableCell>
-                    <TableCell className="tnum text-muted-foreground">
-                      {fmtDate(item.startDate)}
-                    </TableCell>
-                    <TableCell className="tnum text-muted-foreground">
-                      {fmtDate(item.endDate)}
-                    </TableCell>
-                    <TableCell className="tnum text-right">
-                      {fmtClose(item.lastClose)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="gap-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                        onClick={(): void => onRequestDelete(item.symbol)}
-                        aria-label={`删除 ${item.symbol} 的行情数据`}
+                {items.map((item: SymbolSummary) => {
+                  const isSelected: boolean = selectedSymbol === item.symbol;
+                  return (
+                    <TableRow
+                      key={item.symbol}
+                      className={
+                        isSelected ? 'bg-accent hover:bg-accent' : undefined
+                      }
+                    >
+                      <TableCell
+                        className={
+                          isSelected
+                            ? 'border-l-2 border-l-primary'
+                            : 'border-l-2 border-l-transparent'
+                        }
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        删除
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                        <div className="flex flex-col gap-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="tnum font-medium">
+                              {item.symbol}
+                            </span>
+                            {item.isSynthetic ? (
+                              <Badge
+                                variant="outline"
+                                className="border-warning/60 bg-warning/10 text-warning"
+                              >
+                                {SYNTHETIC_LABEL}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                            <span className="tnum">{item.dataSource}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{adjustmentLabel(item.adjustmentMethod)}</span>
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="tnum text-right">
+                        {item.barCount.toLocaleString('en-US')}
+                      </TableCell>
+                      <TableCell className="tnum text-muted-foreground">
+                        {fmtDate(item.startDate)}
+                      </TableCell>
+                      <TableCell className="tnum text-muted-foreground">
+                        {fmtDate(item.endDate)}
+                      </TableCell>
+                      <TableCell className="tnum text-right">
+                        {fmtClose(item.lastClose)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            type="button"
+                            variant={isSelected ? 'default' : 'outline'}
+                            size="sm"
+                            className="gap-1.5"
+                            aria-pressed={isSelected}
+                            aria-label={`预览 ${item.symbol} 的 K 线与数据完整性`}
+                            onClick={(): void => onSelectSymbol(item.symbol)}
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                            {isSelected ? '已选中' : '预览'}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="gap-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            onClick={(): void => onRequestDelete(item.symbol)}
+                            aria-label={`删除 ${item.symbol} 的行情数据`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            删除
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>

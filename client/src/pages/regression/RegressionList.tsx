@@ -13,6 +13,7 @@ import type { RegressionRunSummary } from '@shared/api.interface';
 import {
   fmtDateTime,
   getRegressionStatusMeta,
+  getWindowModeLabel,
   type RegressionStatusMeta,
 } from './regression-display';
 
@@ -102,6 +103,9 @@ const RegressionList = ({
                       >
                         {meta.label}
                       </span>
+                      <span className="tnum inline-flex items-center rounded-sm border border-border bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                        v{run.engineVersion}
+                      </span>
                     </span>
                     <span className="tnum mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
                       <span className="font-medium text-foreground">
@@ -110,6 +114,7 @@ const RegressionList = ({
                       <span>
                         窗口 {run.windowDays} 天 · 步长 {run.stepDays} 天
                       </span>
+                      <span>{getWindowModeLabel(run.windowMode)}</span>
                       <span>{run.resultCount} 个窗口</span>
                       <span>{fmtDateTime(run.createdAt)}</span>
                     </span>

@@ -23,6 +23,7 @@ function mapRow(row: StrategyRow): Strategy {
     id: row.id,
     name: row.name,
     description: row.description ?? null,
+    version: row.version ?? '1.0',
     emaFast: row.emaFast,
     emaMid: row.emaMid,
     emaSlow: row.emaSlow,

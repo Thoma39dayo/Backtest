@@ -8,6 +8,8 @@ import { StrategiesModule } from './modules/strategies/strategies.module';
 import { DataImportModule } from './modules/data-import/data-import.module';
 import { BacktestModule } from './modules/backtest/backtest.module';
 import { RegressionModule } from './modules/regression/regression.module';
+import { MarketDataModule } from './modules/market-data/market-data.module';
+import { AnalysisModule } from './modules/analysis/analysis.module';
 
 @Module({
   imports: [
@@ -19,6 +21,8 @@ import { RegressionModule } from './modules/regression/regression.module';
     DataImportModule,
     BacktestModule,
     RegressionModule,
+    MarketDataModule,
+    AnalysisModule,
     // ====== @route-section: business-modules END ======
 
     // ⚠️ @route-order: last

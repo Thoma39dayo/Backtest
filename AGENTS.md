@@ -8,10 +8,11 @@
 
 | 模块 | 前端路由 | 后端 | 说明 |
 |------|----------|------|------|
-| 策略配置 | `/strategy` | `server/modules/strategies/` | 策略参数 CRUD，预置 Martin Luk 默认参数 |
-| 数据管理 | `/data` | `server/modules/data-import/` | CSV 上传解析、OHLCV 数据管理 |
-| 回测 | `/backtest`、`/backtest/:id` | `server/modules/backtest/` | 回测引擎、结果展示 |
-| 回归测试 | `/regression` | `server/modules/regression/` | 多时间窗口批量回测对比 |
+| 策略配置 | `/strategy` | `server/modules/strategies/` | 策略参数 CRUD（含策略版本），预置 Martin Luk 默认参数 |
+| 数据管理 | `/data` | `server/modules/data-import/`、`market-data/` | 真实行情下载/增量/批量、CSV 导入、K 线预览、完整性检查、数据源与复权标注 |
+| 回测 | `/backtest`、`/backtest/:id` | `server/modules/backtest/` | 回测引擎 V2.0、成本与执行假设、完整绩效指标、账务核对 |
+| 回归测试 | `/regression` | `server/modules/regression/` | 滚动/非重叠/扩展/前进分析多窗口批量回测 |
+| 基准对比 | `/compare` | `server/modules/analysis/` | 多标的批量回测 vs 买入持有/SPY/QQQ 同区间对比 |
 
 ### 策略规则（Martin Luk Pullback Strategy）
 
@@ -26,6 +27,17 @@
 
 - 跨会话共享（策略参数、行情数据、回测结果、回归结果）→ 服务端 + PostgreSQL 持久化
 - 回测计算在服务端完成
+- 行情数据源：`server/modules/market-data/`（Alpha Vantage / Polygon / EODHD / Yahoo + CSV），密钥只从服务端环境变量读取；下载失败返回明确错误，不伪造数据
+- 合成数据 `DEMO` / `DEMO-DOWN` 必须标注 `Synthetic Data — For Functional Testing Only`
+
+### 回测引擎 V2.0 约定（重要，切忌回退）
+
+- `server/modules/backtest/backtest-engine.ts` 为纯函数引擎：默认 `next_open` 执行（T 收盘信号 → T+1 开盘成交）、可配置交易成本、完整指标、指标预热（warm-up）；`backtest-engine-legacy.ts` 为 V1.0 原始引擎，仅用于基线复现
+- 会计不变量：`最终权益 = 初始资金 + Σ 交易净盈亏`；部分止盈利润立即计入权益，剩余仓位按剩余数量结算
+- 指标 JSON 安全：`Infinity` 存字符串 `'Infinity'`、无定义存 `null`；禁止再用 999 占位
+- 每次回测保存 engineVersion / strategyVersion / executionMode / costAssumptions / executionAssumptions / metrics / dataSource / adjustmentMethod / datasetChecksum / warmupBars / warnings；历史记录不得覆写或删除
+- 执行假设与会计口径见 `docs/execution-assumptions.md`；策略规则审计见 `docs/strategy-audit.md`；验证结果见 `docs/validation-report.md`
+- 引擎测试：`node --test server/modules/backtest/backtest-engine.spec.ts`（新增引擎逻辑必须同步补用例）
 
 ## 设计规范
 
@@ -35,7 +47,7 @@
 - 使用者与场合：量化研究员、交易员，工位长时间看盘与复盘，高信息密度
 - 视觉主角：回测权益曲线与绩效指标
 - 信息密度：高，一屏多看数据，密而有序
-- 导航结构：顶部标签页（全局顶栏 + 4 个模块标签）；选择理由：4 个并列业务模块需频繁切换，顶部标签比侧栏更省横向空间、更贴合"研究报告页"的阅读顺序
+- 导航结构：顶部标签页（全局顶栏 + 5 个模块标签：策略配置 / 数据管理 / 回测 / 回归测试 / 基准对比）；选择理由：并列业务模块需频繁切换，顶部标签比侧栏更省横向空间、更贴合"研究报告页"的阅读顺序
 - 首屏脑暴：先看当前策略参数与一句话策略摘要 → 再切到数据/回测/回归；候选 A 顶部标签页（合格，阅读流清晰、窄屏标签横向滚动）；候选 B 侧栏工作台（合格但占用横向空间、与报告纸页气质不符）；选定 A
 - 设计语域与色系：语域五种（行情终端/研报纸页/交易台面/回测清单/挂单板）；色系五种（琥珀行情/荧光绿线/电子青蓝/靛紫信号/石墨墨白）；抽中「研报纸页」+「靛紫信号」
 - 选案记录：语域抽签 `{"draw":"register","choice":"研报纸页"}`；色系抽签 `{"draw":"palette","choice":"靛紫信号"}`；布局抽签 `{"choice":"顶部标签页"}`

@@ -10,6 +10,7 @@ const DataPage = lazy(() => import("./pages/data"));
 const BacktestPage = lazy(() => import("./pages/backtest"));
 const BacktestDetailPage = lazy(() => import("./pages/backtest-detail"));
 const RegressionPage = lazy(() => import("./pages/regression"));
+const ComparePage = lazy(() => import("./pages/compare"));
 
 const PageFallback = () => (
   <div className="space-y-5">
@@ -33,6 +34,7 @@ const RoutesComponent = () => {
         <Route path="backtest" element={page(<BacktestPage />)} />
         <Route path="backtest/:id" element={page(<BacktestDetailPage />)} />
         <Route path="regression" element={page(<RegressionPage />)} />
+        <Route path="compare" element={page(<ComparePage />)} />
       </Route>
       <Route path="*" element={<NotFound />} />
     </Routes>

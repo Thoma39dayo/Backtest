@@ -2,6 +2,7 @@ import { AlertCircle, Eye, LineChart, RefreshCw, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 import { Alert, AlertDescription } from '@client/src/components/ui/alert';
+import { Badge } from '@client/src/components/ui/badge';
 import { Button, buttonVariants } from '@client/src/components/ui/button';
 import { Card } from '@client/src/components/ui/card';
 import {
@@ -21,15 +22,19 @@ import {
   TableRow,
 } from '@client/src/components/ui/table';
 import { extractErrorMessage } from '@client/src/lib/api-error';
+import { fmtDate, fmtPct, fmtSignedPct } from '@client/src/lib/format';
 import {
-  fmtDate,
-  fmtNumber,
-  fmtPct,
-  fmtSignedPct,
-} from '@client/src/lib/format';
-import type { BacktestRunSummary } from '@shared/api.interface';
+  EXECUTION_MODE_LABELS,
+  type BacktestRunSummary,
+} from '@shared/api.interface';
 import { BacktestsTableSkeleton } from './BacktestSkeletons';
-import { pnlToneClass } from './format';
+import {
+  engineVersionBadgeClass,
+  executionModeBadgeClass,
+  executionModeShortLabel,
+  formatMetricValue,
+  pnlToneClass,
+} from './format';
 import { useBacktestsQuery } from './useBacktests';
 
 interface BacktestListCardProps {
@@ -147,6 +152,9 @@ const BacktestListCard = ({ onRequestDelete }: BacktestListCardProps) => {
                   夏普比率
                 </TableHead>
                 <TableHead className="text-right text-xs text-muted-foreground">
+                  盈亏比
+                </TableHead>
+                <TableHead className="text-right text-xs text-muted-foreground">
                   最大回撤
                 </TableHead>
                 <TableHead className="text-right text-xs text-muted-foreground">
@@ -163,8 +171,26 @@ const BacktestListCard = ({ onRequestDelete }: BacktestListCardProps) => {
             <TableBody>
               {items.map((item: BacktestRunSummary) => (
                 <TableRow key={item.id}>
-                  <TableCell className="max-w-[14rem] truncate font-medium">
-                    {item.strategyName}
+                  <TableCell className="max-w-[16rem]">
+                    <div className="truncate font-medium">
+                      {item.strategyName}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        variant="outline"
+                        className={`tnum rounded-sm ${engineVersionBadgeClass(item.engineVersion)}`}
+                        title={`引擎版本 v${item.engineVersion}`}
+                      >
+                        v{item.engineVersion}
+                      </Badge>
+                      <Badge
+                        variant="outline"
+                        className={`rounded-sm ${executionModeBadgeClass(item.executionMode)}`}
+                        title={EXECUTION_MODE_LABELS[item.executionMode]}
+                      >
+                        {executionModeShortLabel(item.executionMode)}
+                      </Badge>
+                    </div>
                   </TableCell>
                   <TableCell className="tnum">{item.symbol}</TableCell>
                   <TableCell className="tnum text-muted-foreground">
@@ -179,7 +205,10 @@ const BacktestListCard = ({ onRequestDelete }: BacktestListCardProps) => {
                     {fmtPct(item.winRate)}
                   </TableCell>
                   <TableCell className="tnum text-right">
-                    {fmtNumber(item.sharpeRatio)}
+                    {formatMetricValue(item.sharpeRatio)}
+                  </TableCell>
+                  <TableCell className="tnum text-right">
+                    {formatMetricValue(item.profitFactor)}
                   </TableCell>
                   <TableCell className="tnum text-right">
                     {fmtPct(item.maxDrawdownPct)}

@@ -4,7 +4,7 @@ import { DataImportService } from './data-import.service';
 import { ImportPriceDataDto } from './data-import.dto';
 import type {
   ImportPriceDataResponse,
-  PriceBar,
+  StoredPriceBar,
   SymbolListResponse,
 } from '@shared/api.interface';
 
@@ -24,8 +24,12 @@ export class DataImportController {
     @Param('symbol') symbol: string,
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
-  ): Promise<{ items: PriceBar[] }> {
-    const items = await this.dataImportService.getBars(symbol, startDate, endDate);
+  ): Promise<{ items: StoredPriceBar[] }> {
+    const items = await this.dataImportService.getStoredBars(
+      symbol,
+      startDate,
+      endDate,
+    );
     return { items };
   }
 

@@ -7,6 +7,7 @@ const TABS = [
   { to: "/data", label: "数据管理" },
   { to: "/backtest", label: "回测" },
   { to: "/regression", label: "回归测试" },
+  { to: "/compare", label: "基准对比" },
 ];
 
 const Layout = () => {

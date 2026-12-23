@@ -23,10 +23,17 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@client/src/components/ui/select';
-import type {
-  CreateRegressionRequest,
-  Strategy,
-  SymbolSummary,
+import {
+  EXECUTION_MODES,
+  EXECUTION_MODE_HINTS,
+  EXECUTION_MODE_LABELS,
+  REGRESSION_WINDOW_MODES,
+  REGRESSION_WINDOW_MODE_LABELS,
+  type CreateRegressionRequest,
+  type ExecutionMode,
+  type RegressionWindowMode,
+  type Strategy,
+  type SymbolSummary,
 } from '@shared/api.interface';
 
 const integerRangeField = (label: string, min: number, max: number) =>
@@ -42,6 +49,8 @@ const regressionFormSchema = z.object({
   symbol: z.string().min(1, '请选择标的'),
   windowDays: integerRangeField('窗口天数', 20, 500),
   stepDays: integerRangeField('步长', 1, 200),
+  windowMode: z.enum(REGRESSION_WINDOW_MODES),
+  executionMode: z.enum(EXECUTION_MODES),
   initialCapital: z.string().refine((text: string): boolean => {
     const trimmed: string = text.trim();
     if (trimmed === '') return true;
@@ -57,6 +66,8 @@ const DEFAULT_FORM_VALUES: RegressionFormValues = {
   symbol: '',
   windowDays: '60',
   stepDays: '20',
+  windowMode: 'rolling',
+  executionMode: 'next_open',
   initialCapital: '100000',
 };
 
@@ -102,6 +113,8 @@ const RegressionRunForm = ({
       symbol: data.symbol,
       windowDays: Number(data.windowDays),
       stepDays: Number(data.stepDays),
+      windowMode: data.windowMode,
+      executionMode: data.executionMode,
     };
     const capitalText: string = data.initialCapital.trim();
     if (capitalText !== '') {
@@ -231,6 +244,80 @@ const RegressionRunForm = ({
                     导入行情
                   </p>
                 ) : null}
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="windowMode"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>窗口模式</FormLabel>
+                <Select
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  disabled={submitting}
+                >
+                  <FormControl>
+                    <SelectTrigger
+                      className="w-full"
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                    >
+                      <SelectValue placeholder="选择窗口模式" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    {REGRESSION_WINDOW_MODES.map(
+                      (mode: RegressionWindowMode) => (
+                        <SelectItem key={mode} value={mode}>
+                          {REGRESSION_WINDOW_MODE_LABELS[mode]}
+                        </SelectItem>
+                      ),
+                    )}
+                  </SelectContent>
+                </Select>
+                <FormDescription className="text-xs">
+                  滚动窗口步长小于窗口时会重叠，重叠窗口不是独立样本；前进分析（walk_forward）会成对生成样本内 / 样本外窗口
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="executionMode"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>执行模式</FormLabel>
+                <Select
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  disabled={submitting}
+                >
+                  <FormControl>
+                    <SelectTrigger
+                      className="w-full"
+                      onBlur={field.onBlur}
+                      ref={field.ref}
+                    >
+                      <SelectValue placeholder="选择执行模式" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    {EXECUTION_MODES.map((mode: ExecutionMode) => (
+                      <SelectItem key={mode} value={mode}>
+                        {EXECUTION_MODE_LABELS[mode]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <FormDescription className="text-xs">
+                  {EXECUTION_MODE_HINTS[field.value]}
+                </FormDescription>
                 <FormMessage />
               </FormItem>
             )}

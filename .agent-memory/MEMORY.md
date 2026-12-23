@@ -25,3 +25,19 @@
 - 沙箱本身无 GitHub 凭据，推送需用户提供 PAT；fine-grained token 必须有该仓库 Contents: Read and write，否则 403「Resource not accessible by personal access token」。
 - 令牌用一次性 `git -c credential.helper='!f(){ echo username=x-access-token; echo password=$GH_TOKEN; }; f'` 传入，禁止写入 .git/config 或代码库。
 - 与 GitHub 远端合并用 `git merge --allow-unrelated-histories`（远端空库历史不相交），不做 rebase，避免本地历史与平台 origin 分叉。
+
+## 回测引擎 V2.0（部分止盈会计 + 次日开盘执行 + 成本 + 预热）
+
+- `server/modules/backtest/backtest-engine.ts` 为 V2.0 纯函数引擎（`runBacktest(bars, params, initialCapital, options)`）；V1.0 原件保留在 `backtest-engine-legacy.ts`（`runLegacyBacktest`）仅用于基线复现。
+- 原实现 bug：部分止盈利润写入 `pos.realizedPnl` 但未计入 `realizedEquity`，DEMO 2025 少计 $5,409.47（9.63% vs 正确 15.42%）；修复后不变量 `最终权益 = 初始资金 + Σ交易净盈亏`。
+- 入场止损校验：开盘已跌破（做空为突破）预设止损才拒单；否则按实际成交价重算止损距离并收紧到 `[stopPctMin, stopPctMax]`，比较需带 1e-6 容差（否则滑点会把 4.00% 算成 >4% 导致全部入场被拒）。
+- 指标 JSON 安全：`Infinity` 存字符串 `'Infinity'`（界面显示 ∞）、无定义存 null（N/A），禁止 999 占位；回归结果列因 numeric 限制对 Infinity 存哨兵 999 再还原。
+- 测试：`node --test server/modules/backtest/backtest-engine.spec.ts`（15 用例）。测试文件用 `.spec.ts` 后缀（被 tsconfig.node 排除），导入引擎必须写 `.ts` 后缀；测试用 `runBacktestWithSignals` 注入确定性信号。
+- DEMO 2025 A/B/C/D 对比（初始 10 万）：109,631.26 / 115,423.55 / 109,984.62 / 109,686.25（脚本 `tmp/eval-demo.mjs`）。
+
+## 真实行情数据源连通性（本沙箱）
+
+- Yahoo Finance（query1/query2）与 Stooq 在本沙箱返回 403 / JS challenge；Alpha Vantage 与 EODHD 的 `demo` 令牌可用但仅限 IBM / AAPL / TSLA（其他标的 403）；Polygon 需有效 key。
+- 行情模块 `server/modules/market-data/`（`/api/market-data/providers|search|completeness|download|download-batch`）；对比接口 `POST /api/analysis/compare`；`.env` 可配 `EODHD_API_TOKEN`、`ALPHA_VANTAGE_API_KEY`、`POLYGON_API_KEY`、`MARKET_DATA_PROVIDER`。
+- `.env` 已从 git 追踪移除（保留 `.env.example`）；`.gitignore` 受平台保护无法编辑，需手动把 `.env` 加入忽略，否则后续 `git add` 可能重新纳入。
+- 重启 dev server 以加载新 `.env`：不要 kill dev.js（平台不一定立即拉起）；可 kill 后由 `setsid nohup node scripts/dev.js` 恢复。

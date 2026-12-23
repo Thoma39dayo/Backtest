@@ -32,6 +32,8 @@ export class BacktestController {
       startDate: dto.startDate,
       endDate: dto.endDate,
       initialCapital: dto.initialCapital,
+      executionMode: dto.executionMode,
+      costs: dto.costs,
     });
   }
 

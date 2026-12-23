@@ -1,58 +1,68 @@
 # Martin Luk 策略回测与回归测试平台
 
-量化策略研究工具，实现 Martin Luk（2025 US Investing Championship 冠军）的回调交易策略：支持策略参数配置、历史行情（OHLCV）导入、单次回测与多时间段批量回归测试。
+量化策略研究工具，实现 Martin Luk（2025 US Investing Championship 冠军）的回调交易策略：
+支持策略参数配置、真实历史行情下载 / CSV 导入、单次回测、多窗口回归测试与多标的基准对比。
 
 ## 功能模块
 
 | 模块 | 前端路由 | 后端模块 | 说明 |
 |------|----------|----------|------|
-| 策略配置 | `/strategy` | `server/modules/strategies/` | 策略参数 CRUD，预置 Martin Luk 默认参数 |
-| 数据管理 | `/data` | `server/modules/data-import/` | CSV 上传解析、OHLCV 数据管理 |
-| 回测 | `/backtest`、`/backtest/:id` | `server/modules/backtest/` | 回测执行与结果展示 |
-| 回归测试 | `/regression` | `server/modules/regression/` | 多时间窗口批量回测对比 |
+| 策略配置 | `/strategy` | `server/modules/strategies/` | 策略参数 CRUD（含策略版本），预置 Martin Luk 默认参数 |
+| 数据管理 | `/data` | `server/modules/data-import/` + `market-data/` | 真实行情下载 / 增量更新、批量下载、CSV 导入、K 线预览、完整性检查 |
+| 回测 | `/backtest`、`/backtest/:id` | `server/modules/backtest/` | 回测引擎 V2.0、成本与执行假设、完整绩效指标、账务核对 |
+| 回归测试 | `/regression` | `server/modules/regression/` | 滚动 / 非重叠 / 扩展 / 前进分析（样本内外）多窗口回归 |
+| 基准对比 | `/compare` | `server/modules/analysis/` | 多标的批量回测 vs 买入持有 / SPY / QQQ 同区间对比 |
 
-## 策略规则（Martin Luk Pullback Strategy）
+## 回测引擎 V2.0 要点
 
-- **选股过滤**：热门板块、ADR > 5%、1/3/6 月涨幅 ≥ 30%、Higher Highs & Higher Lows
-- **三层过滤入场**：① 价格 > 9EMA > 21EMA > 50EMA 多头排列；② 回调至 Anchored VWAP 附近；③ 精准触发（内包日 / ORH 突破 / EMA 收敛 / 收复支撑）
-- **入场**：短暂跌破支撑后快速收复，收盘回关键水平之上
-- **止损**：当日低点或 5 分钟入场 K 线低点，典型 1%-4%；单笔风险 0.5% 资金
-- **出场**：弱势用 9 EMA 移动止损，强趋势用 21/50 EMA；3R 以上减持 10-15%；最大敞口 35%
-- **做空镜像**：空头排列 → 反弹至下降 AVWAP 被拒 → 做空，止损设当日高点
+- **账务修复**：部分止盈（3R 减仓）利润立即计入账户权益，剩余仓位按剩余数量结算，不再重复计算；`最终权益 = 初始资金 + Σ 每笔交易净盈亏`。
+- **消除前视偏差**：默认 `next_open` 模式，T 日收盘生成信号、T+1 开盘成交（含跳空与止损失效判断）；`same_close` 仅作历史对照并明确标注前视偏差。
+- **交易成本**：佣金（每笔 + 百分比）、滑点、买卖价差（半价差单边计一次，不与滑点重复）、做空借券费、无风险利率，全部可在界面配置。
+- **完整指标**：CAGR、月度/年度收益、Sortino、Calmar、最大回撤与持续天数、年化波动率、最大连续亏损、平均 R、期望值、盈亏比（无亏损显示 ∞，无数据显示 N/A）、资金暴露、在场时间等。
+- **指标预热**：回测区间前自动加载历史 K 线预热 EMA/ADR/AVWAP/动量，预热日不产生交易、不计入绩效。
+- **版本追踪**：每次回测记录引擎版本、策略版本、参数快照、执行假设、成本假设、数据源、复权方式、数据集校验和；历史记录不覆盖。
 
-回测引擎为纯函数实现，位于 `server/modules/backtest/backtest-engine.ts`。
+执行假设与会计口径详见 [`docs/execution-assumptions.md`](docs/execution-assumptions.md)，
+策略规则实现审计见 [`docs/strategy-audit.md`](docs/strategy-audit.md)，
+DEMO 对比与真实行情验证结果见 [`docs/validation-report.md`](docs/validation-report.md)。
+
+## 真实历史行情接入
+
+支持的数据源（`server/modules/market-data/providers.ts`）：
+
+| 数据源 | 环境变量 | 说明 |
+|--------|----------|------|
+| Alpha Vantage | `ALPHA_VANTAGE_API_KEY` | 日线复权（adjustd）；免费档限流 |
+| Polygon.io | `POLYGON_API_KEY` | 聚合接口直接返回复权日线 |
+| EODHD | `EODHD_API_TOKEN` | 日线含 `adjusted_close` |
+| Yahoo Finance | 无需密钥 | 可能被限流或拒绝非浏览器请求 |
+| CSV 导入 | — | 任何时候都可用，作为兜底 |
+
+- 在 `.env` 中配置密钥（参考 `.env.example`），可选 `MARKET_DATA_PROVIDER=auto|yahoo|alpha_vantage|polygon|eodhd`。
+- 下载的行情按 `adjusted_close / close` 做**总回报复权**（拆股 + 分红再投资），避免拆股造成的人为跳空，也不额外重复计入分红。
+- 数据源不可用时返回明确错误，不伪造数据；CSV 导入始终可用。
+- 合成数据 `DEMO` / `DEMO-DOWN` 明确标注 `Synthetic Data — For Functional Testing Only`，仅用于功能测试。
 
 ## 技术栈
 
 - 后端：NestJS + Drizzle ORM + PostgreSQL
 - 前端：React 19 + TypeScript + Vite + Tailwind CSS + shadcn/ui + ECharts
 - 共享契约：`shared/api.interface.ts`
-- 数据库表：`strategy`、`price_data`、`backtest_run`、`backtest_trade`、`regression_run`、`regression_result`
+- 数据表：`strategy`、`price_data`、`market_data_meta`、`backtest_run`、`backtest_trade`、`regression_run`、`regression_result`
 
-## 项目结构
-
-```
-├── client/            # React 前端
-│   └── src/
-│       ├── pages/     # 策略配置 / 数据管理 / 回测 / 回归测试
-│       ├── api/       # 接口封装
-│       └── components/# UI 与业务组件
-├── server/            # NestJS 后端
-│   ├── modules/       # strategies / data-import / backtest / regression
-│   └── database/      # 表定义
-├── shared/            # 前后端共享类型
-└── AGENTS.md          # 项目研发规范与设计基线
-```
-
-## 本地运行
+## 本地运行与测试
 
 ```bash
 npm install
 npm run dev          # 前后端启动
 npm run lint         # 代码检查
 npm run type:check   # 类型检查
+
+# 回测引擎自动化测试（Node 原生测试运行器，15 个用例）
+node --test server/modules/backtest/backtest-engine.spec.ts
 ```
 
 ## 示例数据
 
-`price_data` 预置两个示例标的：`DEMO`（上升趋势，触发 23 笔做多）、`DEMO-DOWN`（下跌趋势，触发 23 笔做空）。
+`price_data` 预置两个合成标的：`DEMO`（上升趋势，23 笔做多）、`DEMO-DOWN`（下跌趋势，23 笔做空），
+仅用于功能测试；真实历史数据请在「数据管理」下载或 CSV 导入。
