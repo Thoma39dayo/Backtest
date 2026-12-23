@@ -15,7 +15,8 @@
 .paper-rule::after { content: ""; position: absolute; left: 0; right: 0; top: 3px; height: 1px; background: var(--foreground); opacity: 0.5; }
 
 /* 点睛：R 倍数印章 */
-.r-stamp { display: inline-flex; align-items: center; justify-content: center; min-width: 2.6rem; padding: 1px 6px; border: 1.5px solid var(--status-signal); border-radius: 4px; color: var(--status-signal); font-family: var(--font-mono); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; transform: rotate(-2deg); }
+.r-stamp { display: inline-flex; align-items: center; justify-content: center; min-width: 2.6rem; padding: 1px 6px; border: 1.5px solid var(--muted-foreground); border-radius: 4px; color: var(--foreground); font-family: var(--font-mono); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; transform: rotate(-2deg); }
+.r-stamp.r-stamp-big { border-color: var(--status-signal); color: var(--status-signal); }
 .r-stamp.r-stamp-loss { border-color: var(--muted-foreground); color: var(--muted-foreground); }
 
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

@@ -4,7 +4,7 @@ import { Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import NotFound from "./pages/NotFound/NotFound";
 import StrategyPage from "./pages/strategy";
-import { Skeleton } from "./components/ui/skeleton";
+import { Skeleton } from "@client/src/components/ui/skeleton";
 
 const DataPage = lazy(() => import("./pages/data"));
 const BacktestPage = lazy(() => import("./pages/backtest"));
