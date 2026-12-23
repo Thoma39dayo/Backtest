@@ -1,36 +1,26 @@
-/**
- * 从接口错误中取出给用户看的文案（catch、toast.error、页面错误态统一用它）。
- *
- * 后端异常结构：{ error: { code, message, fieldErrors?: { 字段: ['错误'] } } }，顶层没有 message。
- * 读取顺序：error.response.data.error.message → 第一条 fieldErrors 文案 → 调用方兜底文案。
- * 不读 axios 的 error.message（它是 "Request failed with status code 400" 这类英文）。
- */
-interface ApiErrorBody {
-  error?: {
-    code?: string;
-    message?: string;
-    fieldErrors?: Record<string, string[] | undefined>;
-  };
-}
-
-export function getApiErrorMessage(
+export function extractErrorMessage(
   error: unknown,
   fallback = '操作失败，请稍后重试',
 ): string {
-  if (typeof error !== 'object' || error === null) return fallback;
-  const body = (error as { response?: { data?: ApiErrorBody } }).response?.data;
-  const detail = body?.error;
-
-  if (typeof detail?.message === 'string' && detail.message.trim()) {
-    return detail.message;
+  if (typeof error === 'object' && error !== null) {
+    const withResponse = error as { response?: { data?: unknown } };
+    const data = withResponse.response?.data;
+    if (data && typeof data === 'object') {
+      const errObj = (data as Record<string, unknown>).error;
+      if (errObj && typeof errObj === 'object') {
+        const message = (errObj as Record<string, unknown>).message;
+        if (typeof message === 'string' && message.length > 0) return message;
+        const fieldErrors = (errObj as Record<string, unknown>).fieldErrors;
+        if (fieldErrors && typeof fieldErrors === 'object') {
+          const first = Object.values(fieldErrors as Record<string, unknown>)[0];
+          if (Array.isArray(first) && typeof first[0] === 'string') return first[0];
+        }
+      }
+    }
+    const directMessage = (error as { message?: unknown }).message;
+    if (typeof directMessage === 'string' && directMessage.length > 0) {
+      return directMessage;
+    }
   }
-
-  for (const messages of Object.values(detail?.fieldErrors ?? {})) {
-    const first = Array.isArray(messages)
-      ? messages.find((m) => typeof m === 'string' && m.trim())
-      : undefined;
-    if (first) return first;
-  }
-
   return fallback;
 }

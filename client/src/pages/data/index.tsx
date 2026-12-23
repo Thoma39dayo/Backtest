@@ -1,22 +1,40 @@
-import { Database } from "lucide-react";
+import React, { useState } from 'react';
 
-const DataPage = () => {
+import CsvUploadCard from './CsvUploadCard';
+import DeleteSymbolDialog from './DeleteSymbolDialog';
+import SymbolsCard from './SymbolsCard';
+
+const DataPage: React.FC = () => {
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+
+  const handleRequestDelete = (symbol: string): void => {
+    setPendingDelete(symbol);
+  };
+
+  const handleGoUpload = (): void => {
+    const section = document.getElementById('csv-upload');
+    section?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
-    <div className="rise space-y-5">
+    <div className="rise space-y-6">
       <div className="pb-4">
         <h1 className="font-display text-2xl font-semibold">数据管理</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          上传并管理历史 OHLCV 行情数据
+          管理回测使用的历史 OHLCV 行情数据
         </p>
         <div className="paper-rule mt-4" />
       </div>
-      <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-card px-6 py-16 text-center">
-        <Database className="mb-3 h-8 w-8 text-muted-foreground" />
-        <p className="text-sm font-medium">还没有行情数据</p>
-        <p className="mt-1 text-sm text-muted-foreground">
-          导入 CSV 行情数据后即可开始回测
-        </p>
-      </div>
+
+      <SymbolsCard
+        onRequestDelete={handleRequestDelete}
+        onGoUpload={handleGoUpload}
+      />
+      <CsvUploadCard />
+      <DeleteSymbolDialog
+        symbol={pendingDelete}
+        onClose={(): void => setPendingDelete(null)}
+      />
     </div>
   );
 };
