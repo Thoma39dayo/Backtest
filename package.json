@@ -25,7 +25,8 @@
     "lint": "node scripts/hooks/check-commit-file-size.cjs && node ./scripts/lint.js",
     "oxlint": "oxlint . --quiet --disable-nested-config",
     "precommit": "node scripts/hooks/run-precommit.js",
-    "upgrade": "npx -y @lark-apaas/fullstack-cli sync --disable-gen-openapi"
+    "prepare": "chmod +x .githooks/pre-commit 2>/dev/null; git config core.hooksPath .githooks 2>/dev/null || true",
+    "postinstall": "fullstack-cli action-plugin init"
   },
   "dependencies": {
     "@lark-apaas/fullstack-nestjs-core": "^1.1.87",

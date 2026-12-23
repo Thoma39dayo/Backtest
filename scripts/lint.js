@@ -172,11 +172,7 @@ async function runSelectiveLint(inputFiles) {
 
   if (lintFiles.length > 0) {
     const { engine: lintEngine } = getLinter();
-    const lintArgs = [lintEngine, '--quiet'];
-    if (lintEngine === 'oxlint') {
-      lintArgs.push('--disable-nested-config');
-    }
-    taskSpecs.push([getBinName('npx'), [...lintArgs, ...lintFiles]]);
+    taskSpecs.push([getBinName('npx'), [lintEngine, '--quiet', ...lintFiles]]);
   }
 
   if (stylelintFiles.length > 0 && !canRunStylelint()) {
