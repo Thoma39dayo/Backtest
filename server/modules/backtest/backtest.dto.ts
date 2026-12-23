@@ -1,6 +1,20 @@
-import { IsNotEmpty, IsNumber, IsOptional, IsString, Matches, MaxLength, Min } from 'class-validator';
+import {
+  IsIn,
+  IsNotEmpty,
+  IsNumber,
+  IsObject,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  Min,
+} from 'class-validator';
 import { Type } from 'class-transformer';
-import type { CreateBacktestRequest } from '@shared/api.interface';
+import {
+  EXECUTION_MODES,
+  type CreateBacktestRequest,
+  type EngineCostAssumptions,
+} from '@shared/api.interface';
 
 export class CreateBacktestDto implements CreateBacktestRequest {
   @IsString()
@@ -25,4 +39,13 @@ export class CreateBacktestDto implements CreateBacktestRequest {
   @IsNumber()
   @Min(1000)
   initialCapital?: number;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(EXECUTION_MODES)
+  executionMode?: 'next_open' | 'same_close';
+
+  @IsOptional()
+  @IsObject()
+  costs?: Partial<EngineCostAssumptions>;
 }
