@@ -7,7 +7,6 @@ import {
 } from './providers';
 import {
   DataImportService,
-  checksumBars,
   isValidOhlc,
 } from '@server/modules/data-import/data-import.service';
 import { addDays } from '@server/modules/data-import/trading-calendar';
@@ -187,28 +186,28 @@ export class MarketDataService {
     const endDate = input.endDate ?? todayUtc();
     let startDate = input.startDate ?? '2018-01-01';
     if (input.incremental) {
-      const meta = await this.dataImportService.getMeta(symbol);
-      if (meta?.lastDate) {
-        startDate = addDays(meta.lastDate, 1);
+      // Corporate actions can rebase every historical adjusted price. Recheck
+      // the stored span, then write only changed rows in the import transaction.
+      const stored = await this.dataImportService.getStoredBars(symbol);
+      if (stored.length) {
+        const first = stored[0];
+        const last = stored[stored.length - 1];
+        if (stored.some(bar => bar.dataSource !== provider.id)) {
+          throw new BadRequestException('增量更新须使用原数据源，切换来源请完整下载');
+        }
+        if (endDate < last.tradeDate) {
+          const meta = await this.dataImportService.getMeta(symbol);
+          return {
+            symbol, provider: provider.id, inserted: 0, updated: 0, total: stored.length,
+            firstDate: first.tradeDate, lastDate: last.tradeDate, checksum: meta?.checksum ?? '',
+            adjustmentMethod: last.adjustmentMethod, invalidRows: 0,
+            warnings: ['本地数据已覆盖到所选结束日期，无需增量更新'],
+          };
+        }
+        startDate = first.tradeDate;
       }
     }
-    if (startDate > endDate) {
-      const meta = await this.dataImportService.getMeta(symbol);
-      const known = await this.dataImportService.listSymbols();
-      return {
-        symbol,
-        provider: provider.id,
-        inserted: 0,
-        updated: 0,
-        total: known.find((item) => item.symbol === symbol)?.barCount ?? 0,
-        firstDate: meta?.lastDate ?? '',
-        lastDate: meta?.lastDate ?? '',
-        checksum: meta?.checksum ?? '',
-        adjustmentMethod: meta?.adjustmentMethod ?? 'raw',
-        invalidRows: 0,
-        warnings: ['本地数据已覆盖到所选结束日期，无需增量更新'],
-      };
-    }
+    if (startDate > endDate) throw new BadRequestException('开始日期不能晚于结束日期');
 
     let result: ProviderFetchResult;
     try {
@@ -223,7 +222,9 @@ export class MarketDataService {
     let invalidRows = 0;
     for (const bar of result.bars) {
       if (bar.date < startDate || bar.date > endDate) continue;
-      if (!isValidOhlc(bar)) {
+      if (!isValidOhlc(bar) || !(bar.adjustedClose > 0) || !Number.isFinite(bar.adjustedClose) ||
+          bar.volume < 0 || !Number.isSafeInteger(Math.round(bar.volume)) ||
+          !Number.isFinite(bar.splitFactor ?? 0) || !Number.isFinite(bar.dividend ?? 0)) {
         invalidRows += 1;
         continue;
       }
@@ -233,23 +234,6 @@ export class MarketDataService {
       a.date < b.date ? -1 : 1,
     );
     if (bars.length === 0) {
-      if (input.incremental) {
-        const meta = await this.dataImportService.getMeta(symbol);
-        const known = await this.dataImportService.listSymbols();
-        return {
-          symbol,
-          provider: provider.id,
-          inserted: 0,
-          updated: 0,
-          total: known.find((item) => item.symbol === symbol)?.barCount ?? 0,
-          firstDate: meta?.lastDate ?? '',
-          lastDate: meta?.lastDate ?? '',
-          checksum: meta?.checksum ?? '',
-          adjustmentMethod: meta?.adjustmentMethod ?? 'raw',
-          invalidRows,
-          warnings: [`本地数据已是最新（最后日期 ${meta?.lastDate ?? '未知'}）`],
-        };
-      }
       const message = `${provider.label} 未返回 ${symbol} 在 ${startDate} ~ ${endDate} 的日线数据`;
       await this.dataImportService.recordMetaError(symbol, message);
       throw new BadRequestException(message);
@@ -266,23 +250,14 @@ export class MarketDataService {
       splitFactor: b.splitFactor ?? 0,
       dividend: b.dividend ?? 0,
     }));
-    await this.dataImportService.upsertBars(symbol, mappedBars, {
+    const saved = await this.dataImportService.upsertBars(symbol, mappedBars, {
       source: provider.id,
       adjustmentMethod: result.adjustmentMethod,
     });
-    const checksum = checksumBars(mappedBars);
-    await this.dataImportService.refreshMetaFromData(
-      symbol,
-      provider.id,
-      result.adjustmentMethod,
-      checksum,
-    );
-
-    const symbols = await this.dataImportService.listSymbols();
-    const summary = symbols.find((s) => s.symbol === symbol);
+    const { inserted, updated, total, checksum } = saved;
     const warnings: string[] = [...result.warnings];
     if (invalidRows > 0) {
-      warnings.push(`已跳过 ${invalidRows} 条 OHLC 关系异常的记录`);
+      warnings.push(`已跳过 ${invalidRows} 条价格或成交量异常的记录`);
     }
     if (result.adjustmentMethod === 'raw') {
       warnings.push('当前数据源仅提供未复权价格，拆股/分红可能导致价格跳变');
@@ -294,9 +269,9 @@ export class MarketDataService {
     return {
       symbol,
       provider: provider.id,
-      inserted: bars.length,
-      updated: 0,
-      total: summary?.barCount ?? bars.length,
+      inserted,
+      updated,
+      total,
       firstDate: bars[0].date,
       lastDate,
       checksum,

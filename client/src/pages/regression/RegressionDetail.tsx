@@ -1,3 +1,4 @@
+import { SYNTHETIC_LABEL, SYNTHETIC_SYMBOLS } from '@shared/api.interface';
 import { useMemo } from 'react';
 import { AlertCircle, ArrowUpRight, LineChart } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -63,15 +64,28 @@ interface RegressionDetailProps {
 
 const RegressionDetail = ({ detail }: RegressionDetailProps) => {
   const results: RegressionResultItem[] = detail.results;
-  const metrics: RegressionMetrics = useMemo(
-    () => computeRegressionMetrics(results),
-    [results],
+  const forward = detail.windowMode === 'walk_forward';
+  const selected = useMemo(
+    () => forward ? results.filter(item => item.sample === 'out_of_sample') : results,
+    [results, forward],
   );
+  const metrics: RegressionMetrics = useMemo(() => computeRegressionMetrics(selected), [selected]);
   const statusMeta: RegressionStatusMeta = getRegressionStatusMeta(
     detail.status,
   );
 
-  const summary: RegressionSummary | null = detail.summary;
+  if (detail.status !== 'completed' || !selected.length) {
+    return (
+      <Alert variant={detail.status === 'failed' ? 'destructive' : 'default'}>
+        <AlertCircle />
+        <AlertDescription>
+          {detail.strategyName} · {detail.symbol} · {statusMeta.label} · {detail.errorMessage || '暂无可用的汇总结果'}
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  const legacy = /^(1|2\.0)(\.|$)/.test(detail.engineVersion);
+  const summary: RegressionSummary | null = legacy ? null : detail.summary;
   const windowCount: number = summary ? summary.windowCount : metrics.windowCount;
   const avgWindowReturnPct: number = summary
     ? summary.avgWindowReturnPct
@@ -79,9 +93,7 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
   const medianWindowReturnPct: number = summary
     ? summary.medianWindowReturnPct
     : metrics.medianReturnPct;
-  const compoundedReturnPct: number = summary
-    ? summary.compoundedReturnPct
-    : metrics.compoundedReturnPct;
+  const compoundedReturnPct = summary?.compoundedReturnPct ?? null;
   const positiveWindowPct: number = summary
     ? summary.positiveWindowRate
     : metrics.positiveRatioPct;
@@ -91,7 +103,7 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
   const avgReturnClassName: string =
     avgWindowReturnPct >= 0 ? 'text-status-gain' : 'text-status-loss';
   const compoundedClassName: string =
-    compoundedReturnPct >= 0 ? 'text-status-gain' : 'text-status-loss';
+    compoundedReturnPct === null ? 'text-muted-foreground' : compoundedReturnPct >= 0 ? 'text-status-gain' : 'text-status-loss';
   const inSampleAvgReturnPct: number | null =
     summary?.inSampleAvgReturnPct ?? null;
   const outOfSampleAvgReturnPct: number | null =
@@ -127,6 +139,12 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
           </span>
         </div>
 
+        {SYNTHETIC_SYMBOLS.includes(detail.symbol) ? (
+          <Alert variant="warning" className="mt-4">
+            <AlertCircle />
+            <AlertDescription>{SYNTHETIC_LABEL} · 合成行情，仅供功能测试。</AlertDescription>
+          </Alert>
+        ) : null}
         {detail.errorMessage ? (
           <Alert variant="destructive" className="mt-4">
             <AlertCircle />
@@ -138,7 +156,7 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
           className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
           data-ai-section-type="card-stat"
         >
-          <MetricTile label="窗口数" value={String(windowCount)} />
+          <MetricTile label={forward ? '样本外窗口数' : '窗口数'} value={String(windowCount)} />
           <MetricTile
             label="算术平均窗口收益"
             value={fmtSignedPct(avgWindowReturnPct)}
@@ -152,8 +170,8 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
             }
           />
           <MetricTile
-            label="组合复利收益"
-            value={fmtSignedPct(compoundedReturnPct)}
+            label={forward ? '样本外复利收益' : '窗口复利收益'}
+            value={compoundedReturnPct === null ? 'N/A' : fmtSignedPct(compoundedReturnPct)}
             valueClassName={compoundedClassName}
           />
           <MetricTile
@@ -201,19 +219,14 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
           ) : null}
         </div>
 
-        {summary?.overlapping ? (
+        {legacy ? (
           <Alert variant="warning" className="mt-4">
             <AlertCircle />
             <AlertDescription>
-              <p>
-                窗口互相重叠：算术平均窗口收益 ≠ 组合复利收益，不应视为独立样本
-              </p>
-              {summary.note ? <p>{summary.note}</p> : null}
+              历史记录仅按已保存的窗口重新汇总，前进分析仅统计样本外窗口。请重新运行以获取新版复利指标。
             </AlertDescription>
           </Alert>
-        ) : null}
-
-        {summary && !summary.overlapping && summary.note ? (
+        ) : summary?.note ? (
           <p className="mt-3 text-xs text-muted-foreground">{summary.note}</p>
         ) : null}
       </div>
@@ -221,13 +234,13 @@ const RegressionDetail = ({ detail }: RegressionDetailProps) => {
       <div className="rounded-lg border border-border bg-card p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h3 className="font-display text-lg font-semibold">
-            各窗口收益率对比
+            {forward ? '样本外窗口收益率对比' : '各窗口收益率对比'}
           </h3>
           <span className="text-xs text-muted-foreground">单位：%</span>
         </div>
         {results.length > 0 ? (
           <div className="mt-3">
-            <RegressionCompareChart results={results} />
+            <RegressionCompareChart results={selected} />
           </div>
         ) : (
           <div className="mt-3 rounded-md border border-dashed border-border">

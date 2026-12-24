@@ -28,6 +28,7 @@ import {
   EXECUTION_MODE_HINTS,
   EXECUTION_MODE_LABELS,
   REGRESSION_WINDOW_MODES,
+  SYNTHETIC_LABEL,
   REGRESSION_WINDOW_MODE_LABELS,
   type CreateRegressionRequest,
   type ExecutionMode,
@@ -108,6 +109,10 @@ const RegressionRunForm = ({
   const handleSubmit: SubmitHandler<RegressionFormValues> = (
     data: RegressionFormValues,
   ): void => {
+    if (data.windowMode === 'walk_forward' && Number(data.stepDays) < 2) {
+      form.setError('stepDays', { type: 'manual', message: '前进分析至少需要两个样本外交易日' });
+      return;
+    }
     const dto: CreateRegressionRequest = {
       strategyId: data.strategyId,
       symbol: data.symbol,
@@ -225,6 +230,7 @@ const RegressionRunForm = ({
                     {symbols.map((item: SymbolSummary) => (
                       <SelectItem key={item.symbol} value={item.symbol}>
                         {item.symbol}
+                        {item.isSynthetic ? ' · ' + SYNTHETIC_LABEL : ''}
                         <span className="tnum text-muted-foreground">
                           {item.barCount} 个交易日
                         </span>

@@ -15,71 +15,17 @@ import {
 } from '@shared/api.interface';
 import { StrategiesService } from '@server/modules/strategies/strategies.service';
 import { DataImportService } from '@server/modules/data-import/data-import.service';
-import { BacktestService } from '@server/modules/backtest/backtest.service';
+import { buildWindows, MAX_RESULTS, summarize, type Observation } from './regression-math';
+import { BacktestService, sanitizeCosts, saveBatch, type BacktestBatch } from '@server/modules/backtest/backtest.service';
 import { CreateRegressionDto } from './regression.dto';
 
 type RunRow = typeof regressionRun.$inferSelect;
 type ResultRow = typeof regressionResult.$inferSelect;
 
-const MAX_RESULTS = 50;
-
-interface WindowSpec {
-  startIdx: number;
-  endIdx: number;
-  sample: 'in_sample' | 'out_of_sample';
-}
+type WindowMetrics = Record<string, Pick<RegressionResultItem, 'sharpeRatio' | 'profitFactor'>>;
 
 function isWindowMode(value: string): value is RegressionWindowMode {
   return (REGRESSION_WINDOW_MODES as readonly string[]).includes(value);
-}
-
-function buildWindows(
-  barCount: number,
-  windowDays: number,
-  stepDays: number,
-  mode: RegressionWindowMode,
-): WindowSpec[] {
-  const out: WindowSpec[] = [];
-  if (mode === 'rolling') {
-    for (let start = 0; start + windowDays - 1 < barCount; start += stepDays) {
-      out.push({
-        startIdx: start,
-        endIdx: start + windowDays - 1,
-        sample: 'in_sample',
-      });
-    }
-  } else if (mode === 'non_overlapping') {
-    for (let start = 0; start + windowDays - 1 < barCount; start += windowDays) {
-      out.push({
-        startIdx: start,
-        endIdx: start + windowDays - 1,
-        sample: 'in_sample',
-      });
-    }
-  } else if (mode === 'expanding') {
-    for (let end = windowDays - 1; end < barCount; end += stepDays) {
-      out.push({ startIdx: 0, endIdx: end, sample: 'in_sample' });
-    }
-  } else {
-    const outLen = Math.max(1, stepDays);
-    for (
-      let start = 0;
-      start + windowDays + outLen - 1 < barCount;
-      start += outLen
-    ) {
-      out.push({
-        startIdx: start,
-        endIdx: start + windowDays - 1,
-        sample: 'in_sample',
-      });
-      out.push({
-        startIdx: start + windowDays,
-        endIdx: start + windowDays + outLen - 1,
-        sample: 'out_of_sample',
-      });
-    }
-  }
-  return out;
 }
 
 function parseSummary(raw: unknown): RegressionSummary | null {
@@ -91,7 +37,7 @@ function parseSummary(raw: unknown): RegressionSummary | null {
     overlapping: Boolean(obj.overlapping),
     avgWindowReturnPct: Number(obj.avgWindowReturnPct ?? 0),
     medianWindowReturnPct: Number(obj.medianWindowReturnPct ?? 0),
-    compoundedReturnPct: Number(obj.compoundedReturnPct ?? 0),
+    compoundedReturnPct: typeof obj.compoundedReturnPct === 'number' ? obj.compoundedReturnPct : null,
     positiveWindowRate: Number(obj.positiveWindowRate ?? 0),
     avgWindowSharpeRatio:
       obj.avgWindowSharpeRatio === 'Infinity' ||
@@ -110,10 +56,6 @@ function parseSummary(raw: unknown): RegressionSummary | null {
         : Number(obj.outOfSampleAvgReturnPct),
     note: String(obj.note ?? ''),
   };
-}
-
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
 }
 
 function mapRunSummary(
@@ -144,7 +86,8 @@ function parseMetricColumn(raw: string | number): MetricValue {
   return value;
 }
 
-function mapResult(row: ResultRow): RegressionResultItem {
+function mapResult(row: ResultRow, metrics: WindowMetrics): RegressionResultItem {
+  const exact = row.backtestRunId ? metrics[row.backtestRunId] : undefined;
   return {
     id: row.id,
     windowStart: row.windowStart,
@@ -152,12 +95,12 @@ function mapResult(row: ResultRow): RegressionResultItem {
     backtestRunId: row.backtestRunId ?? null,
     totalReturnPct: Number(row.totalReturnPct),
     winRate: Number(row.winRate),
-    sharpeRatio: Number(row.sharpeRatio),
+    sharpeRatio: exact ? exact.sharpeRatio : row.totalTrades ? Number(row.sharpeRatio) : null,
     maxDrawdownPct: Number(row.maxDrawdownPct),
     totalTrades: row.totalTrades,
     sample: row.sample ?? 'in_sample',
     avgRMultiple: Number(row.avgRMultiple ?? 0),
-    profitFactor: parseMetricColumn(row.profitFactor ?? 0),
+    profitFactor: exact ? exact.profitFactor : row.totalTrades ? parseMetricColumn(row.profitFactor) : null,
     totalCosts: Number(row.totalCosts ?? 0),
   };
 }
@@ -189,13 +132,16 @@ export class RegressionService {
         `行情数据不足，至少需要 ${dto.windowDays} 个交易日（当前 ${bars.length} 个）`,
       );
     }
+    if (windowMode === 'walk_forward' && dto.stepDays < 2) {
+      throw new BadRequestException('前进分析的样本外窗口至少需要两个交易日');
+    }
     const windows = buildWindows(bars.length, dto.windowDays, dto.stepDays, windowMode);
     if (windows.length === 0) {
       throw new BadRequestException('无法生成有效的回测窗口，请调整窗口或步长');
     }
     if (windows.length > MAX_RESULTS) {
       throw new BadRequestException(
-        `窗口数量过多（${windows.length} 个），请增大步长或缩短窗口`,
+        `窗口数量过多（${windows.length} 个），上限为 ${MAX_RESULTS} 个，请增大步长或窗口`,
       );
     }
 
@@ -204,144 +150,81 @@ export class RegressionService {
       21,
       strategy.params.anchorLookback ?? 20,
     );
-    const insertedRuns = await this.db
-      .insert(regressionRun)
-      .values({
-        strategyId: strategy.id,
-        strategyName: strategy.name,
-        symbol,
-        windowDays: dto.windowDays,
-        stepDays: dto.stepDays,
-        status: 'completed',
-        windowMode,
-        engineVersion: CURRENT_ENGINE_VERSION,
-        warmupBars,
-        config: {
-          windowMode,
-          windowDays: dto.windowDays,
-          stepDays: dto.stepDays,
-          executionMode: dto.executionMode ?? 'next_open',
-        },
-      })
-      .returning();
-    const runRow: RunRow = insertedRuns[0];
-
-    const resultValues: (typeof regressionResult.$inferInsert)[] = [];
-    const returns: { sample: string; returnPct: number; sharpe: number }[] = [];
-    for (const win of windows) {
-      const windowStart = bars[win.startIdx].tradeDate;
-      const windowEnd = bars[win.endIdx].tradeDate;
-      const detail = await this.backtestService.execute({
-        strategyId: strategy.id,
-        symbol,
-        startDate: windowStart,
-        endDate: windowEnd,
-        initialCapital: dto.initialCapital,
-        executionMode: dto.executionMode,
-        costs: dto.costs,
-      });
-      resultValues.push({
-        regressionId: runRow.id,
-        windowStart,
-        windowEnd,
-        backtestRunId: detail.id,
-        totalReturnPct: String(detail.totalReturnPct),
-        winRate: String(detail.winRate),
-        sharpeRatio: String(
-          typeof detail.sharpeRatio === 'number' ? detail.sharpeRatio : 0,
-        ),
-        maxDrawdownPct: String(detail.maxDrawdownPct),
-        totalTrades: detail.totalTrades,
-        sample: win.sample,
-        avgRMultiple: String(detail.metrics?.avgRMultiple ?? 0),
-        profitFactor:
-          typeof detail.profitFactor === 'number'
-            ? String(detail.profitFactor)
-            : detail.profitFactor === 'Infinity'
-              ? '999'
-              : '0',
-        totalCosts: String(detail.totalCosts),
-      });
-      returns.push({
-        sample: win.sample,
-        returnPct: detail.totalReturnPct,
-        sharpe: typeof detail.sharpeRatio === 'number' ? detail.sharpeRatio : 0,
-      });
-    }
-
-    const resultRows: ResultRow[] = await this.db
-      .insert(regressionResult)
-      .values(resultValues)
-      .returning();
-
-    const sorted = [...returns].sort((a, b) => a.returnPct - b.returnPct);
-    const avg =
-      returns.length > 0
-        ? returns.reduce((acc, r) => acc + r.returnPct, 0) / returns.length
-        : 0;
-    const median =
-      sorted.length === 0
-        ? 0
-        : sorted.length % 2 === 1
-          ? sorted[Math.floor(sorted.length / 2)].returnPct
-          : (sorted[sorted.length / 2 - 1].returnPct +
-              sorted[sorted.length / 2].returnPct) /
-            2;
-    let compounded = 1;
-    for (const r of returns) {
-      compounded *= 1 + r.returnPct / 100;
-    }
-    const positiveRate =
-      returns.length > 0
-        ? (returns.filter((r) => r.returnPct > 0).length / returns.length) * 100
-        : 0;
-    const avgSharpe =
-      returns.length > 0
-        ? returns.reduce((acc, r) => acc + r.sharpe, 0) / returns.length
-        : 0;
-    const inSample = returns.filter((r) => r.sample === 'in_sample');
-    const outOfSample = returns.filter((r) => r.sample === 'out_of_sample');
-    const overlapping =
-      windowMode === 'expanding' ||
-      (windowMode === 'rolling' && dto.stepDays < dto.windowDays);
-    const note = overlapping
-      ? '窗口互相重叠，算术平均窗口收益不等于组合复利收益；复利值仅作复利示意，不应视为独立样本'
-      : '各窗口互不重叠，复利值等于按时间顺序逐窗口串行的组合收益';
-    const summary: RegressionSummary = {
-      windowCount: returns.length,
-      overlapping,
-      avgWindowReturnPct: round2(avg),
-      medianWindowReturnPct: round2(median),
-      compoundedReturnPct: round2((compounded - 1) * 100),
-      positiveWindowRate: round2(positiveRate),
-      avgWindowSharpeRatio: round2(avgSharpe),
-      inSampleAvgReturnPct:
-        inSample.length > 0
-          ? round2(
-              inSample.reduce((acc, r) => acc + r.returnPct, 0) / inSample.length,
-            )
-          : null,
-      outOfSampleAvgReturnPct:
-        outOfSample.length > 0
-          ? round2(
-              outOfSample.reduce((acc, r) => acc + r.returnPct, 0) /
-                outOfSample.length,
-            )
-          : null,
-      note,
+    const dataset = await this.dataImportService.getDatasetInfo(symbol, bars);
+    const costs = sanitizeCosts(dto.costs);
+    const config = {
+      windowMode, windowDays: dto.windowDays, stepDays: dto.stepDays,
+      executionMode: dto.executionMode ?? 'next_open',
+      initialCapital: dto.initialCapital ?? 100000,
+      strategyVersion: strategy.version, datasetChecksum: dataset.checksum, costs,
     };
-    await this.db
-      .update(regressionRun)
-      .set({ summary, updatedAt: new Date() })
-      .where(eq(regressionRun.id, runRow.id));
+    const [runRow] = await this.db.insert(regressionRun).values({
+      strategyId: strategy.id,
+      strategyName: strategy.name,
+      symbol,
+      windowDays: dto.windowDays,
+      stepDays: dto.stepDays,
+      status: 'running',
+      windowMode,
+      engineVersion: CURRENT_ENGINE_VERSION,
+      warmupBars,
+      config,
+    }).returning();
 
-    return {
-      ...mapRunSummary({ ...runRow, summary }, resultRows.length),
-      errorMessage: runRow.errorMessage ?? null,
-      results: resultRows
-        .map(mapResult)
-        .sort((a, b) => (a.windowStart < b.windowStart ? -1 : 1)),
-    };
+    try {
+      const resultValues: (typeof regressionResult.$inferInsert)[] = [];
+      const observations: Observation[] = [];
+      const batch: BacktestBatch = { runs: [], trades: [] };
+      const metrics: WindowMetrics = {};
+      for (const win of windows) {
+        const windowStart = bars[win.startIdx].tradeDate;
+        const windowEnd = bars[win.endIdx].tradeDate;
+        const warmupCount = Math.min(win.startIdx, warmupBars);
+        const detail = await this.backtestService.execute({
+          strategyId: strategy.id, symbol, startDate: windowStart, endDate: windowEnd,
+          initialCapital: config.initialCapital, executionMode: dto.executionMode, costs,
+        }, {
+          strategy, dataset, batch, warmupCount,
+          mainCount: win.endIdx - win.startIdx + 1,
+          bars: bars.slice(win.startIdx - warmupCount, win.endIdx + 1),
+        });
+        // Existing numeric columns are NOT NULL. Preserve the exact JSON values
+        // separately, including null, real values >=999 and infinite profit factors.
+        metrics[detail.id] = { sharpeRatio: detail.sharpeRatio, profitFactor: detail.profitFactor };
+        resultValues.push({
+          regressionId: runRow.id, windowStart, windowEnd, backtestRunId: detail.id,
+          totalReturnPct: String(detail.totalReturnPct),
+          winRate: String(detail.winRate),
+          sharpeRatio: String(typeof detail.sharpeRatio === 'number' ? detail.sharpeRatio : 0),
+          maxDrawdownPct: String(detail.maxDrawdownPct),
+          totalTrades: detail.totalTrades,
+          sample: win.sample,
+          avgRMultiple: String(detail.metrics?.avgRMultiple ?? 0),
+          profitFactor: String(typeof detail.profitFactor === 'number' ? detail.profitFactor : 0),
+          totalCosts: String(detail.totalCosts),
+        });
+        observations.push({
+          ...win, returnPct: (detail.finalEquity / detail.initialCapital - 1) * 100,
+          sharpe: detail.sharpeRatio,
+        });
+      }
+      const summary = summarize(observations, windowMode);
+      await this.db.transaction(async tx => {
+        await saveBatch(tx, batch);
+        await tx.insert(regressionResult).values(resultValues);
+        const updated = await tx.update(regressionRun)
+          .set({ summary: { ...summary, metrics }, status: 'completed', updatedAt: new Date() })
+          .where(eq(regressionRun.id, runRow.id)).returning({ id: regressionRun.id });
+        if (!updated.length) throw new NotFoundException('回归记录已移除');
+      });
+    } catch (error) {
+      await this.db.update(regressionRun).set({
+        status: 'failed', updatedAt: new Date(),
+        errorMessage: error instanceof BadRequestException ? error.message : '计算或保存失败，请检查参数及行情后重试',
+      }).where(eq(regressionRun.id, runRow.id));
+      throw error;
+    }
+    return this.getDetail(runRow.id);
   }
 
   async list(): Promise<RegressionRunSummary[]> {
@@ -379,10 +262,11 @@ export class RegressionService {
       .from(regressionResult)
       .where(eq(regressionResult.regressionId, id))
       .orderBy(asc(regressionResult.windowStart));
+    const metrics = (runRow.summary as { metrics?: WindowMetrics } | null)?.metrics ?? {};
     return {
       ...mapRunSummary(runRow, resultRows.length),
       errorMessage: runRow.errorMessage ?? null,
-      results: resultRows.map(mapResult),
+      results: resultRows.map(row => mapResult(row, metrics)),
     };
   }
 

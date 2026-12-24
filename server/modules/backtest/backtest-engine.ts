@@ -462,7 +462,8 @@ function simulate(
   let totalSlippage = 0;
   let totalBorrowCost = 0;
   let exposureSum = 0;
-  let exposureDays = 0;
+  let fullPrecisionNet = 0;
+  let fullPrecisionGross = 0;
   let daysInMarket = 0;
   const tolerance = Math.max(0.5, params.emaConvergePct) / 100;
 
@@ -477,6 +478,8 @@ function simulate(
     const costsOnTrade = pos.commission + pos.borrowCost;
     const netPnl = totalGross - costsOnTrade;
     const grossPnl = totalGross + pos.slippageCost;
+    fullPrecisionNet += netPnl;
+    fullPrecisionGross += grossPnl;
     const weightedExitPrice =
       pos.originalQty > 0
         ? (pos.trimQty * pos.trimPrice +
@@ -519,6 +522,8 @@ function simulate(
     execDate: string,
   ): void => {
     const side: 'buy' | 'sell' = direction === 'LONG' ? 'buy' : 'sell';
+    // The opening quote determines eligibility. A worse fill cannot revive a broken setup.
+    if (direction === 'LONG' ? rawPrice <= stopSeed : rawPrice >= stopSeed) return;
     const entryPrice = adjustPrice(rawPrice, side);
     if (!(entryPrice > 0)) return;
     let stop = stopSeed;
@@ -700,6 +705,16 @@ function simulate(
     const fast = emaFast[i];
     const emaReady = !Number.isNaN(fast);
 
+    // Carry the previous close's short quantity over the actual calendar interval.
+    if (position !== null && position.direction === 'SHORT' && i > 0 && costs.borrowRateAnnualPct > 0) {
+      const previous = bars[i - 1];
+      const days = dayDiff(previous.tradeDate, bar.tradeDate);
+      const fee = position.remainingQty * previous.close * costs.borrowRateAnnualPct / 100 * days / 365;
+      realizedEquity -= fee;
+      position.borrowCost += fee;
+      totalBorrowCost += fee;
+    }
+
     if (position !== null && pendingExit !== null) {
       const exit: PendingExit = pendingExit;
       pendingExit = null;
@@ -720,35 +735,29 @@ function simulate(
 
     if (position !== null) {
       const pos: Position = position;
-      if (pos.direction === 'LONG') {
-        if (bar.low <= pos.stopPrice) {
-          const fill = Math.min(bar.open, pos.stopPrice);
-          closePosition(pos, fill, bar.tradeDate, 'stop_loss');
-        } else if (!pos.trimmed && pos.initialRiskPerUnit > 0) {
-          const target = pos.entryPrice + params.trimAtR * pos.initialRiskPerUnit;
-          if (bar.high >= target) {
-            trimPosition(pos, Math.max(bar.open, target), bar.tradeDate);
-          }
+      const long = pos.direction === 'LONG';
+      const target = pos.entryPrice + (long ? 1 : -1) * params.trimAtR * pos.initialRiskPerUnit;
+      const atTarget = (price: number) => long ? price >= target : price <= target;
+      const atStop = (price: number) => long ? price <= pos.stopPrice : price >= pos.stopPrice;
+      const adverse = long ? bar.low : bar.high;
+
+      // The open is known. Only the relative order of later extremes is ambiguous.
+      if (atStop(bar.open)) {
+        closePosition(pos, bar.open, bar.tradeDate, 'stop_loss');
+      } else if (!pos.trimmed && atTarget(bar.open) && params.trimPct > 0) {
+        trimPosition(pos, bar.open, bar.tradeDate);
+        if (pos.remainingQty > 0 && atStop(adverse)) {
+          closePosition(pos, pos.stopPrice, bar.tradeDate, 'stop_loss');
         }
-      } else {
-        if (bar.high >= pos.stopPrice) {
-          const fill = Math.max(bar.open, pos.stopPrice);
-          closePosition(pos, fill, bar.tradeDate, 'stop_loss');
-        } else if (!pos.trimmed && pos.initialRiskPerUnit > 0) {
-          const target = pos.entryPrice - params.trimAtR * pos.initialRiskPerUnit;
-          if (bar.low <= target) {
-            trimPosition(pos, Math.min(bar.open, target), bar.tradeDate);
-          }
+      } else if (atStop(adverse)) {
+        closePosition(pos, pos.stopPrice, bar.tradeDate, 'stop_loss');
+      } else if (!pos.trimmed && atTarget(long ? bar.high : bar.low)) {
+        trimPosition(pos, target, bar.tradeDate);
+        // If even the close crossed the new stop, the reversal after the trim is certain.
+        if (pos.remainingQty > 0 && pos.trimmed && atStop(bar.close)) {
+          closePosition(pos, pos.stopPrice, bar.tradeDate, 'stop_loss');
         }
       }
-    }
-
-    if (position !== null && position.direction === 'SHORT' && costs.borrowRateAnnualPct > 0) {
-      const pos: Position = position;
-      const daily = (pos.remainingQty * bar.close * (costs.borrowRateAnnualPct / 100)) / 365;
-      realizedEquity -= daily;
-      pos.borrowCost += daily;
-      totalBorrowCost += daily;
     }
 
     if (position !== null && emaReady) {
@@ -791,7 +800,6 @@ function simulate(
       const sign = pos.direction === 'LONG' ? 1 : -1;
       markEquity += pos.remainingQty * (bar.close - pos.entryPrice) * sign;
       daysInMarket += 1;
-      exposureDays += 1;
       exposureSum +=
         markEquity > 0 ? ((pos.remainingQty * bar.close) / markEquity) * 100 : 0;
     }
@@ -809,19 +817,9 @@ function simulate(
   }
 
   const finalEquity = round(realizedEquity, 2);
-  const sumTradePnlRaw = trades.reduce(
-    (acc: number, t: EngineTrade) => acc + t.pnl,
-    0,
-  );
-  const sumGrossPnlRaw = trades.reduce(
-    (acc: number, t: EngineTrade) => acc + t.grossPnl,
-    0,
-  );
-  const rawFinalEquity = realizedEquity;
-  const difference = round(
-    rawFinalEquity - (initialCapital + sumTradePnlRaw),
-    2,
-  );
+  const sumTradePnlRaw = fullPrecisionNet;
+  const sumGrossPnlRaw = fullPrecisionGross;
+  const difference = round(realizedEquity - (initialCapital + fullPrecisionNet), 2);
 
   let peak = initialCapital;
   let maxDrawdown = 0;
@@ -1026,7 +1024,7 @@ function simulate(
     avgLossDollar: round(avgLossDollar, 2),
     avgRMultiple: round(avgRMultiple, 2),
     expectedValuePerTrade: round(
-      trades.length > 0 ? trades.reduce((acc: number, t: EngineTrade) => acc + t.pnl, 0) / trades.length : 0,
+      trades.length > 0 ? fullPrecisionNet / trades.length : 0,
       2,
     ),
     expectancyR: round(avgRMultiple, 2),
@@ -1036,7 +1034,7 @@ function simulate(
     largestWinningTrade: round(largestWinningTrade, 2),
     largestLosingTrade: round(largestLosingTrade, 2),
     capitalExposurePct:
-      exposureDays > 0 ? round(exposureSum / exposureDays, 2) : 0,
+      totalTradingDays > 0 ? round(exposureSum / totalTradingDays, 2) : 0,
     timeInMarketPct:
       totalTradingDays > 0 ? round((daysInMarket / totalTradingDays) * 100, 2) : 0,
     grossProfit,
@@ -1065,7 +1063,7 @@ function simulate(
       finalEquity,
       sumTradePnl: round(sumTradePnlRaw, 2),
       difference,
-      reconciled: Math.abs(difference) <= 0.02,
+      reconciled: Math.abs(difference) <= 0.01,
     },
     warnings,
     executionMode,

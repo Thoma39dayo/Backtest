@@ -4,7 +4,6 @@ export interface RegressionMetrics {
   windowCount: number;
   avgReturnPct: number;
   medianReturnPct: number;
-  compoundedReturnPct: number;
   positiveRatioPct: number;
   avgSharpe: number | null;
   avgMaxDrawdownPct: number;
@@ -34,7 +33,6 @@ export function computeRegressionMetrics(
       windowCount: 0,
       avgReturnPct: 0,
       medianReturnPct: 0,
-      compoundedReturnPct: 0,
       positiveRatioPct: 0,
       avgSharpe: null,
       avgMaxDrawdownPct: 0,
@@ -46,13 +44,11 @@ export function computeRegressionMetrics(
   let positiveCount: number = 0;
   let drawdownSum: number = 0;
   let maxSingleDrawdown: number = 0;
-  let compoundedFactor: number = 1;
   const returns: number[] = [];
 
   results.forEach((item: RegressionResultItem): void => {
     returnSum += item.totalReturnPct;
     returns.push(item.totalReturnPct);
-    compoundedFactor *= 1 + item.totalReturnPct / 100;
     if (item.totalReturnPct > 0) {
       positiveCount += 1;
     }
@@ -77,7 +73,6 @@ export function computeRegressionMetrics(
     windowCount: count,
     avgReturnPct: returnSum / count,
     medianReturnPct: medianOf(returns),
-    compoundedReturnPct: (compoundedFactor - 1) * 100,
     positiveRatioPct: (positiveCount / count) * 100,
     avgSharpe,
     avgMaxDrawdownPct: drawdownSum / count,

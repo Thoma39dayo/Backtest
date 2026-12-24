@@ -5,11 +5,13 @@ import { and, asc, count, desc, eq, gte, lt, lte, max, min, sql } from 'drizzle-
 import { marketDataMeta, priceData } from '@server/database/schema';
 import {
   SYNTHETIC_DATA_SOURCE,
+  SYNTHETIC_SYMBOLS,
   type CompletenessReport,
   type ImportPriceDataResponse,
   type StoredPriceBar,
   type SymbolSummary,
 } from '@shared/api.interface';
+import { planImport, type IncomingBar } from './import-plan';
 import { ImportPriceDataDto } from './data-import.dto';
 import { getUsTradingDays } from './trading-calendar';
 
@@ -35,8 +37,6 @@ export interface DatasetInfo {
   isSynthetic: boolean;
 }
 
-const SYNTHETIC_SYMBOLS: string[] = ['DEMO', 'DEMO-DOWN'];
-
 export function isSyntheticData(symbol: string, dataSource?: string | null): boolean {
   return (
     dataSource === SYNTHETIC_DATA_SOURCE ||
@@ -60,6 +60,7 @@ export function isValidOhlc(bar: {
   low: number;
   close: number;
 }): boolean {
+  if (![bar.open, bar.high, bar.low, bar.close].every(Number.isFinite)) return false;
   if (!(bar.open > 0 && bar.high > 0 && bar.low > 0 && bar.close > 0)) return false;
   const eps = 1e-6;
   if (bar.high + eps < Math.max(bar.open, bar.close)) return false;
@@ -116,8 +117,8 @@ export class DataImportService {
         barCount: count(),
         startDate: min(priceData.tradeDate),
         endDate: max(priceData.tradeDate),
-        dataSource: min(priceData.dataSource),
-        adjustmentMethod: min(priceData.adjustmentMethod),
+        dataSource: sql<string>`case when count(distinct ${priceData.dataSource}) > 1 then 'mixed' else min(${priceData.dataSource}) end`,
+        adjustmentMethod: sql<string>`case when count(distinct ${priceData.adjustmentMethod}) > 1 then 'mixed' else min(${priceData.adjustmentMethod}) end`,
       })
       .from(priceData)
       .groupBy(priceData.symbol)
@@ -160,7 +161,7 @@ export class DataImportService {
     const deduped = new Map<string, ImportPriceDataDto['rows'][number]>();
     let invalid = 0;
     for (const row of dto.rows) {
-      if (!isValidOhlc(row)) {
+      if (!isValidOhlc(row) || !Number.isSafeInteger(Math.round(row.volume)) || row.volume < 0) {
         invalid += 1;
         continue;
       }
@@ -173,166 +174,98 @@ export class DataImportService {
       throw new BadRequestException('没有通过校验的行情数据（检查 OHLC 关系与正值）');
     }
 
-    const chunkSize = 500;
-    for (let i = 0; i < rows.length; i += chunkSize) {
-      const chunk = rows.slice(i, i + chunkSize);
-      await this.db
-        .insert(priceData)
-        .values(
-          chunk.map((r) => ({
-            symbol,
-            tradeDate: r.tradeDate,
-            open: String(r.open),
-            high: String(r.high),
-            low: String(r.low),
-            close: String(r.close),
-            volume: Math.round(r.volume),
-            adjustedClose: String(r.close),
-            splitFactor: '0',
-            dividend: '0',
-            dataSource: 'CSV',
-            adjustmentMethod: 'raw',
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [priceData.symbol, priceData.tradeDate],
-          set: {
-            open: sql`excluded.open`,
-            high: sql`excluded.high`,
-            low: sql`excluded.low`,
-            close: sql`excluded.close`,
-            volume: sql`excluded.volume`,
-            adjustedClose: sql`excluded.adjusted_close`,
-            updatedAt: new Date(),
-          },
-        });
-    }
-
-    const totalRows = await this.db
-      .select({ value: count() })
-      .from(priceData)
-      .where(eq(priceData.symbol, symbol));
-
-    await this.refreshMetaFromData(symbol, 'CSV', 'raw');
-
-    return {
-      symbol,
-      inserted: rows.length,
-      invalid,
-      total: Number(totalRows[0]?.value ?? 0),
-    };
+    const result = await this.upsertBars(symbol, rows, { source: 'CSV', adjustmentMethod: 'raw' });
+    return { symbol, inserted: rows.length, invalid, total: result.total };
   }
 
   async upsertBars(
     symbol: string,
-    rows: (BarSeriesRow & {
-      adjustedClose?: number | null;
-      splitFactor?: number;
-      dividend?: number;
-    })[],
+    rows: IncomingBar[],
     options: { source: string; adjustmentMethod: string },
-  ): Promise<{ inserted: number; updated: number }> {
+  ): Promise<{ inserted: number; updated: number; total: number; checksum: string }> {
     const normalized = symbol.trim().toUpperCase();
-    const chunkSize = 500;
-    let inserted = 0;
-    for (let i = 0; i < rows.length; i += chunkSize) {
-      const chunk = rows.slice(i, i + chunkSize);
-      const result = await this.db
-        .insert(priceData)
-        .values(
-          chunk.map((r) => ({
-            symbol: normalized,
-            tradeDate: r.tradeDate,
-            open: String(r.open),
-            high: String(r.high),
-            low: String(r.low),
-            close: String(r.close),
-            volume: Math.round(r.volume),
-            adjustedClose:
-              r.adjustedClose === undefined || r.adjustedClose === null
-                ? String(r.close)
-                : String(r.adjustedClose),
-            splitFactor: String(r.splitFactor ?? 0),
-            dividend: String(r.dividend ?? 0),
-            dataSource: options.source,
-            adjustmentMethod: options.adjustmentMethod,
-          })),
-        )
+    return this.db.transaction(async (tx) => {
+      // Serialize imports for the same symbol, including the very first import.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${normalized}))`);
+      const stored = await this.getStoredBars(normalized, undefined, undefined, tx);
+      const plan = planImport(stored, rows, options);
+      if ('error' in plan) throw new BadRequestException(plan.error);
+      const { changed, inserted } = plan;
+      const chunkSize = 500;
+      for (let i = 0; i < changed.length; i += chunkSize) {
+        const chunk = changed.slice(i, i + chunkSize);
+        await tx
+          .insert(priceData)
+          .values(
+            chunk.map((r) => ({
+              symbol: normalized,
+              tradeDate: r.tradeDate,
+              open: String(r.open),
+              high: String(r.high),
+              low: String(r.low),
+              close: String(r.close),
+              volume: Math.round(r.volume),
+              adjustedClose:
+                r.adjustedClose === undefined || r.adjustedClose === null
+                  ? String(r.close)
+                  : String(r.adjustedClose),
+              splitFactor: String(r.splitFactor ?? 0),
+              dividend: String(r.dividend ?? 0),
+              dataSource: options.source,
+              adjustmentMethod: options.adjustmentMethod,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: [priceData.symbol, priceData.tradeDate],
+            set: {
+              open: sql`excluded.open`,
+              high: sql`excluded.high`,
+              low: sql`excluded.low`,
+              close: sql`excluded.close`,
+              volume: sql`excluded.volume`,
+              adjustedClose: sql`excluded.adjusted_close`,
+              splitFactor: sql`excluded.split_factor`,
+              dividend: sql`excluded.dividend`,
+              dataSource: sql`excluded.data_source`,
+              adjustmentMethod: sql`excluded.adjustment_method`,
+              updatedAt: new Date(),
+            },
+          });
+      }
+
+      const bars = await this.getBars(normalized, undefined, undefined, true, tx);
+      const checksum = checksumBars(bars);
+      const value = {
+        symbol: normalized,
+        source: options.source,
+        adjustmentMethod: options.adjustmentMethod,
+        firstDate: bars[0]?.tradeDate ?? null,
+        lastDate: bars[bars.length - 1]?.tradeDate ?? null,
+        barCount: bars.length,
+        checksum,
+        lastDownloadedAt: new Date(),
+        lastError: null,
+        updatedAt: new Date(),
+      };
+      await tx
+        .insert(marketDataMeta)
+        .values(value)
         .onConflictDoUpdate({
-          target: [priceData.symbol, priceData.tradeDate],
+          target: marketDataMeta.symbol,
           set: {
-            open: sql`excluded.open`,
-            high: sql`excluded.high`,
-            low: sql`excluded.low`,
-            close: sql`excluded.close`,
-            volume: sql`excluded.volume`,
-            adjustedClose: sql`excluded.adjusted_close`,
-            splitFactor: sql`excluded.split_factor`,
-            dividend: sql`excluded.dividend`,
-            dataSource: sql`excluded.data_source`,
-            adjustmentMethod: sql`excluded.adjustment_method`,
+            source: value.source,
+            adjustmentMethod: value.adjustmentMethod,
+            firstDate: value.firstDate,
+            lastDate: value.lastDate,
+            barCount: value.barCount,
+            checksum: value.checksum,
+            lastDownloadedAt: value.lastDownloadedAt,
+            lastError: null,
             updatedAt: new Date(),
           },
-        })
-        .returning({ id: priceData.id });
-      inserted += result.length;
-    }
-    const totalRows = await this.db
-      .select({ value: count() })
-      .from(priceData)
-      .where(eq(priceData.symbol, normalized));
-    const total = Number(totalRows[0]?.value ?? 0);
-    return { inserted, updated: Math.max(0, total - inserted) };
-  }
-
-  async refreshMetaFromData(
-    symbol: string,
-    source?: string,
-    adjustmentMethod?: string,
-    checksum?: string,
-  ): Promise<void> {
-    const normalized = symbol.trim().toUpperCase();
-    const rows = await this.db
-      .select({
-        barCount: count(),
-        firstDate: min(priceData.tradeDate),
-        lastDate: max(priceData.tradeDate),
-        dataSource: min(priceData.dataSource),
-        adjustmentMethod: min(priceData.adjustmentMethod),
-      })
-      .from(priceData)
-      .where(eq(priceData.symbol, normalized));
-    const agg = rows[0];
-    if (!agg || Number(agg.barCount) === 0) return;
-    const value = {
-      symbol: normalized,
-      source: source ?? agg.dataSource ?? 'CSV',
-      adjustmentMethod: adjustmentMethod ?? agg.adjustmentMethod ?? 'raw',
-      firstDate: agg.firstDate ?? null,
-      lastDate: agg.lastDate ?? null,
-      barCount: Number(agg.barCount),
-      checksum: checksum ?? '',
-      lastDownloadedAt: new Date(),
-      lastError: null,
-      updatedAt: new Date(),
-    };
-    await this.db
-      .insert(marketDataMeta)
-      .values(value)
-      .onConflictDoUpdate({
-        target: marketDataMeta.symbol,
-        set: {
-          source: value.source,
-          adjustmentMethod: value.adjustmentMethod,
-          firstDate: value.firstDate,
-          lastDate: value.lastDate,
-          barCount: value.barCount,
-          checksum: value.checksum,
-          lastDownloadedAt: value.lastDownloadedAt,
-          lastError: null,
-          updatedAt: new Date(),
-        },
-      });
+        });
+      return { inserted, updated: changed.length - inserted, total: bars.length, checksum };
+    });
   }
 
   async recordMetaError(symbol: string, message: string): Promise<void> {
@@ -381,12 +314,13 @@ export class DataImportService {
     startDate?: string,
     endDate?: string,
     useAdjusted = true,
+    db: Pick<PostgresJsDatabase, 'select'> = this.db,
   ): Promise<BarSeriesRow[]> {
     const normalized = symbol.trim().toUpperCase();
     const conditions = [eq(priceData.symbol, normalized)];
     if (startDate) conditions.push(gte(priceData.tradeDate, startDate));
     if (endDate) conditions.push(lte(priceData.tradeDate, endDate));
-    const rows = await this.db
+    const rows = await db
       .select({
         tradeDate: priceData.tradeDate,
         open: priceData.open,
@@ -406,12 +340,13 @@ export class DataImportService {
     symbol: string,
     startDate?: string,
     endDate?: string,
+    db: Pick<PostgresJsDatabase, 'select'> = this.db,
   ): Promise<StoredPriceBar[]> {
     const normalized = symbol.trim().toUpperCase();
     const conditions = [eq(priceData.symbol, normalized)];
     if (startDate) conditions.push(gte(priceData.tradeDate, startDate));
     if (endDate) conditions.push(lte(priceData.tradeDate, endDate));
-    const rows = await this.db
+    const rows = await db
       .select({
         tradeDate: priceData.tradeDate,
         open: priceData.open,
@@ -488,12 +423,12 @@ export class DataImportService {
     const meta = await this.getMeta(normalized);
     const rows = await this.db
       .select({
-        dataSource: min(priceData.dataSource),
-        adjustmentMethod: min(priceData.adjustmentMethod),
+        dataSource: sql<string>`case when count(distinct ${priceData.dataSource}) > 1 then 'mixed' else min(${priceData.dataSource}) end`,
+        adjustmentMethod: sql<string>`case when count(distinct ${priceData.adjustmentMethod}) > 1 then 'mixed' else min(${priceData.adjustmentMethod}) end`,
       })
       .from(priceData)
       .where(eq(priceData.symbol, normalized));
-    const source = meta?.source || rows[0]?.dataSource || 'CSV';
+    const source = rows[0]?.dataSource || meta?.source || 'CSV';
     const adjustmentMethod = rows[0]?.adjustmentMethod ?? meta?.adjustmentMethod ?? 'raw';
     return {
       source,

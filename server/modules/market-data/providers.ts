@@ -138,7 +138,7 @@ class YahooProvider implements MarketDataProvider {
       ) {
         continue;
       }
-      const adjusted = adjArray[i] != null ? Number(adjArray[i]) : close;
+      const adjusted = Number(adjArray[i]);
       bars.push({
         date: toDate(timestamps[i]),
         open,
@@ -223,7 +223,7 @@ class AlphaVantageProvider implements MarketDataProvider {
       const low = Number(row['3. low']);
       const close = Number(row['4. close']);
       const adjRaw = adjusted ? row['5. adjusted close'] : undefined;
-      const adjustedClose = adjRaw !== undefined ? Number(adjRaw) : close;
+      const adjustedClose = adjusted ? Number(adjRaw) : close;
       const volume = Number(row['6. volume'] ?? row['5. volume'] ?? 0);
       const dividend = adjusted ? Number(row['7. dividend amount'] ?? 0) : 0;
       const split = adjusted ? Number(row['8. split coefficient'] ?? 1) : 1;
@@ -257,7 +257,7 @@ class PolygonProvider implements MarketDataProvider {
   label = 'Polygon.io';
   requiresKey = true;
   envVar = 'POLYGON_API_KEY';
-  note = '免费档 5 次/分钟；聚合接口可直接返回复权数据';
+  note = '聚合接口按拆股复权，不含现金分红';
 
   configured(): boolean {
     return Boolean(process.env.POLYGON_API_KEY);
@@ -300,9 +300,9 @@ class PolygonProvider implements MarketDataProvider {
     }));
     return {
       provider: this.id,
-      adjustmentMethod: 'total_return',
+      adjustmentMethod: 'split_adjusted',
       bars,
-      warnings: [],
+      warnings: ['Polygon 仅按拆股复权，收益未计现金分红'],
     };
   }
 }
@@ -352,7 +352,7 @@ class EodhdProvider implements MarketDataProvider {
         high: Number(row.high),
         low: Number(row.low),
         close: Number(row.close),
-        adjustedClose: Number(row.adjusted_close ?? row.close),
+        adjustedClose: Number(row.adjusted_close),
         volume: Number(row.volume ?? 0),
       }))
       .filter(

@@ -22,7 +22,7 @@ export function getRegressionStatusMeta(status: string): RegressionStatusMeta {
     };
   }
   return {
-    label: status,
+    label: status === 'running' ? '计算中' : status,
     className: 'border-border bg-muted text-muted-foreground',
   };
 }

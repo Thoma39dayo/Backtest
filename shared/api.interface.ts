@@ -29,7 +29,7 @@ export type BacktestStatus = (typeof BACKTEST_STATUSES)[number];
 
 // ===== 版本 / 执行模型 / 成本 =====
 export const LEGACY_ENGINE_VERSION = '1.0';
-export const CURRENT_ENGINE_VERSION = '2.0';
+export const CURRENT_ENGINE_VERSION = '2.1';
 export const STRATEGY_VERSION = '1.0';
 
 export const EXECUTION_MODES = ['next_open', 'same_close'] as const;
@@ -235,10 +235,12 @@ export interface ImportPriceDataResponse {
   total: number;
 }
 
+export const SYNTHETIC_SYMBOLS: readonly string[] = ['DEMO', 'DEMO-DOWN'];
 export const SYNTHETIC_DATA_SOURCE = 'SYNTHETIC';
 export const SYNTHETIC_LABEL = 'Synthetic Data — For Functional Testing Only';
 
 export const ADJUSTMENT_METHOD_LABELS: Record<string, string> = {
+  mixed: '混合口径，请重新下载',
   raw: '不复权',
   split_adjusted: '拆股复权',
   total_return: '总回报复权（含分红再投资）',
@@ -507,7 +509,7 @@ export interface RegressionSummary {
   overlapping: boolean;
   avgWindowReturnPct: number;
   medianWindowReturnPct: number;
-  compoundedReturnPct: number;
+  compoundedReturnPct: number | null;
   positiveWindowRate: number;
   avgWindowSharpeRatio: MetricValue;
   inSampleAvgReturnPct: number | null;
