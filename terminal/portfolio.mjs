@@ -1,10 +1,11 @@
+import { replay } from './execution.mjs';
+import { intervals, strength } from './selection.mjs';
 import { createHash } from 'node:crypto';
 import { MARTIN_LUK_DEFAULT, SYNTHETIC_LABEL } from '../shared/api.interface.ts';
 import {
   createSignalScanner,
   DEFAULT_ENGINE_COSTS,
   entryTerms,
-  processDailyOrders,
 } from '../server/modules/backtest/backtest-engine.ts';
 import { getUsTradingDays } from '../server/modules/data-import/trading-calendar.ts';
 import { endpointReturn } from '../server/modules/backtest/benchmark.ts';
@@ -55,11 +56,18 @@ export function runPortfolio(series, options) {
     slots = 5,
     market = false,
     relative = false,
+    rs = false,
+    strict = false,
+    minutes = new Map(),
     partial = false,
     universe = {},
     synthetic = false,
   } = options;
   const params = { ...defaults, ...options.strategy };
+  if (rs && (params.allowShort || relative))
+    throw Error('Use --rs with a long-only strategy and without --relative');
+  const events = [],
+    usedMinutes = new Set();
   const costs = { ...DEFAULT_ENGINE_COSTS, ...options.costs };
   if (
     !Number.isFinite(capital) ||
@@ -118,6 +126,14 @@ export function runPortfolio(series, options) {
   const warnings = synthetic ? [SYNTHETIC_LABEL] : [];
   if (!synthetic && !Object.keys(universe).length)
     warnings.push('固定股票池可能有倖存者偏差，未校正歷史成分股。');
+  if (Object.keys(universe).length) {
+    for (const [sym, member] of Object.entries(universe)) {
+      if (!symbols.includes(sym)) throw Error('Missing ticker ' + sym);
+      const ranges = intervals(member, sym, checkDate);
+      if (ranges.some((m) => !m.knownFrom || !m.knownTo))
+        warnings.push(sym + ' 成分變動缺公告日，請核實當時是否已知。');
+    }
+  }
   const diagnostics = [],
     sources = {},
     bench = {},
@@ -129,13 +145,26 @@ export function runPortfolio(series, options) {
     const member = benchmark ? undefined : universe[symbol];
     if (!benchmark && Object.keys(universe).length && !member)
       throw Error('Missing membership: ' + symbol);
-    const start = member?.from ? checkDate(member.from) : first;
-    const end = member?.to ? checkDate(member.to) : last;
-    if (end < start) throw Error('Invalid membership dates: ' + symbol);
-    const active = sessions.filter((d) => d >= start && d <= end);
+    const ranges = member ? intervals(member, symbol, checkDate) : [{ from: first, to: last }];
+    const active = [],
+      ends = new Map();
+    for (const m of ranges) {
+      const dates = sessions.filter((d) => d >= m.from && d <= m.to);
+      if (!dates.length) continue;
+      if (m.knownTo && m.to <= to && m.knownTo > dates.at(-1))
+        throw Error('Removal was not known on the last trading day: ' + symbol);
+      active.push(...dates);
+      if (m.settlement !== undefined && m.to <= to && dates.at(-1) !== m.to)
+        throw Error('Settlement must be on a trading day: ' + symbol);
+      ends.set(dates.at(-1), dates.at(-1) === m.to ? m.settlement : undefined);
+    }
     if (!active.length) continue;
     const bars = input.filter((b) => b.tradeDate <= active.at(-1));
     const prior = bars.findIndex((b) => b.tradeDate >= active[0]);
+    if (!benchmark && partial && !member && input[0]?.tradeDate > last) {
+      warnings.push(symbol + ' 期內尚未有報價，已跳過。');
+      continue;
+    }
     if (!benchmark && prior < 0) throw Error(symbol + ' has no data for the requested period');
     const slice = bars.slice(Math.max(0, prior - warmup));
     const idx = new Map(slice.map((b, i) => [b.tradeDate, i]));
@@ -145,8 +174,8 @@ export function runPortfolio(series, options) {
       last: slice.at(-1)?.tradeDate,
     };
     if (benchmark) bench[symbol] = new Map(slice.map((b) => [b.tradeDate, b.close]));
-    if (benchmark && !(symbol === 'SPY' && (market || relative))) continue;
-    const missing = active.find((d) => !idx.has(d) && (!partial || d >= slice[0]?.tradeDate));
+    if (benchmark && !(symbol === 'SPY' && (market || relative || rs))) continue;
+    const missing = active.find((d) => !idx.has(d) && (!partial || member || d >= slice[0]?.tradeDate));
     if (missing) throw Error(symbol + ' missing session ' + missing + '; repair the input data');
     if (!slice.length) throw Error(symbol + ' has no prices');
     const pre = Math.max(0, Math.min(prior, warmup));
@@ -187,12 +216,13 @@ export function runPortfolio(series, options) {
       idx,
       diag,
       scan: createSignalScanner(slice, params),
-      start: active[0],
-      end: active.at(-1),
+      active: new Set(active),
+      ends,
     });
   }
   if (!diagnostics.length) throw Error('No active members');
-  if ((market || relative) && !scans.has('SPY')) throw Error('SPY required for --market and --relative');
+  if ((market || relative || rs) && !scans.has('SPY'))
+    throw Error('SPY required for --market, --relative or --rs');
   const benchmarks = {};
   for (const s of ['SPY', 'QQQ']) {
     benchmarks[s] = endpointReturn(bench[s] ?? new Map(), first, last);
@@ -220,17 +250,17 @@ export function runPortfolio(series, options) {
     }
     return { equity, gross };
   }
-  function sell(p, quote, reason, trim = false) {
-    const qty = trim ? (p.originalQty * params.trimPct) / 100 : p.remainingQty;
-    const price = quote * (1 - side(p.direction) * slip);
-    const commission = fee(qty * price);
+  function sell(p, quote, reason, trim = false, time) {
+    const qty = trim && params.trimPct < 100 ? (p.originalQty * params.trimPct) / 100 : p.remainingQty;
+    const price = reason === 'settlement' ? quote : quote * (1 - side(p.direction) * slip);
+    const commission = reason === 'settlement' ? 0 : fee(qty * price);
     const change = side(p.direction) * (price - p.entryPrice) * qty - commission;
     balance += change;
     p.net += change;
     p.fees += commission;
     p.slippage += Math.abs(price - quote) * qty;
     p.remainingQty -= qty;
-    p.fills.push({ date: p.bar.tradeDate, reason, price, qty, commission });
+    p.fills.push({ date: p.bar.tradeDate, ...(time ? { time } : {}), reason, price, qty, commission });
     if (trim) {
       p.trimmed = true;
       p.stopPrice = p.entryPrice;
@@ -331,38 +361,43 @@ export function runPortfolio(series, options) {
     pending = [];
     for (const p of positions.values()) {
       const src = scans.get(p.symbol);
-      processDailyOrders(
-        p,
-        p.bar,
-        params,
-        (price) => sell(p, price, 'trim', true),
-        (price) => sell(p, price, 'stop_loss'),
-      );
+      const key = p.symbol + '/' + date;
+      const tape = minutes.get(key);
+      if (tape) usedMinutes.add(key);
+      replay(p, params, tape, strict, events, sell);
       if (!positions.has(p.symbol)) continue;
-      if (date === src.end) sell(p, p.bar.close, date === last ? 'end_of_data' : 'membership_end');
-      else p.exit = side(p.direction) * (p.bar.close - src.scan.emaFast[src.idx.get(date)]) < 0;
+      if (src.ends.has(date)) {
+        const settlement = src.ends.get(date);
+        if (settlement !== undefined) sell(p, settlement, 'settlement');
+        else sell(p, p.bar.close, date === last ? 'end_of_data' : 'membership_end');
+      } else p.exit = side(p.direction) * (p.bar.close - src.scan.emaFast[src.idx.get(date)]) < 0;
     }
     const spy = scans.get('SPY'),
       si = spy?.idx.get(date);
+    const ranks = rs ? strength(scans, diagnostics, date, spy, si, warmup) : null;
     const spyReturn = relative ? (spy.slice[si].close / spy.slice[si - 20].close - 1) * 100 : 0;
     const regime = market ? Math.sign(spy.slice[si].close - spy.scan.emaSlow[si]) : 0;
     for (const d of diagnostics) {
       const src = scans.get(d.symbol),
         i = src.idx.get(date);
-      if (date < src.start || date > src.end || i === undefined || i < warmup) continue;
+      if (!src.active.has(date) || i === undefined || i < warmup) continue;
       const x = src.scan.inspect(i);
       if (!x) continue;
       d.ready++;
       for (const k of ['adr', 'momentum', 'trend']) if (x.stages[k]) d[k]++;
       if (!x.signal) continue;
       d.signal++;
+      const rank = ranks?.get(d.symbol);
       const order = {
         date,
         symbol: d.symbol,
         ...x.signal,
         adr: x.adr,
         gain1m: x.gain1m,
-        score: side(x.signal.direction) * (x.gain1m - spyReturn),
+        ...(rank
+          ? { rsRank: rank.rank, rsSize: rank.size, excess20: rank.excess20, excess50: rank.excess50 }
+          : {}),
+        score: rank?.score ?? side(x.signal.direction) * (x.gain1m - spyReturn),
         status: 'pending',
       };
       signals.push(order);
@@ -372,7 +407,10 @@ export function runPortfolio(series, options) {
       } else if (market && regime !== side(order.direction)) {
         order.status = 'market';
         d.filtered++;
-      } else if (date === src.end) order.status = 'no_next_session';
+      } else if (rank && (rank.score <= 0 || rank.rank > Math.ceil(rank.size / 2))) {
+        order.status = 'rs';
+        d.filtered++;
+      } else if (src.ends.has(date)) order.status = 'no_next_session';
       else pending.push(order);
     }
     pending.sort((a, b) => b.score - a.score || a.symbol.localeCompare(b.symbol, 'en'));
@@ -391,6 +429,9 @@ export function runPortfolio(series, options) {
       positions: positions.size,
     });
   }
+  const unresolved = events.filter((e) => e.resolution !== 'minute_resolved').length;
+  if (unresolved) warnings.push('有 ' + unresolved + ' 次價格觸發先後未明，已按成交假設處理。');
+  if (minutes.size && !usedMinutes.size) warnings.push('提供的分鐘線沒有覆蓋持倉日。');
   const difference = balance - capital - trades.reduce((s, t) => s + t.pnl, 0);
   if (positions.size || Math.abs(difference) > 0.005) throw Error('Portfolio reconciliation failed');
   for (const d of diagnostics) if (!d.ready) warnings.push(d.symbol + ' 期內沒有可評估日線。');
@@ -407,7 +448,15 @@ export function runPortfolio(series, options) {
   const mean = returns.reduce((s, x) => s + x, 0) / returns.length;
   const sd = Math.sqrt(returns.reduce((s, x) => s + (x - mean) ** 2, 0) / (returns.length - 1));
   return {
-    engineVersion: '2.2',
+    engineVersion: '2.3',
+    execution: {
+      strict,
+      rs,
+      events,
+      providedSessions: minutes.size,
+      usedSessions: [...usedMinutes],
+      minuteChecksum: minutes.size ? checksum([...minutes]) : null,
+    },
     strategyVersion: options.strategyVersion ?? '1.0',
     params,
     costs,

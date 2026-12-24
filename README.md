@@ -1,6 +1,8 @@
 # Martin Luk 策略回测与回归测试平台
 
-## V2.2 本機組合回測
+## V2.3 本機組合回測
+
+執行 `node terminal/start.mjs` 選 6，讀取本機日線做 Relaxed Long、相對強度、大市過濾和保守成交比較。支援滾動前進驗證、歷史成分變動及分鐘線成交覆核。詳見 [V2.3 使用指南](terminal/README.md)。
 
 在專案根目錄使用 Node.js 24 執行 `node terminal/start.mjs`，選 1 試跑。毋須飛書或安裝 npm 依賴。支援本機行情、每日掃描、共用資金組合、分段驗證、離線報告及飛書 JSON 備份匯入。詳見 [Mac 使用及搬遷指南](terminal/README.md)。
 

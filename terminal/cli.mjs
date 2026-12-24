@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import { compare, relaxed } from './research.mjs';
+import { indexMinutes } from './execution.mjs';
+import { intervals } from './selection.mjs';
+import { csvRows } from './data.mjs';
 import { parseArgs } from 'node:util';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -9,7 +13,9 @@ import { checkDate, runPortfolio, defaults } from './portfolio.mjs';
 import { demo, download, normalize, readPrices, strategyConfig, symbolName } from './data.mjs';
 import { report } from './report.mjs';
 
-const usage = `Backtest 2.2 · Node 24 · 本機運行
+const usage = `Backtest 2.3 · Node 24 · 本機運行
+  node terminal/cli.mjs research --input prices.json --from 2018-01-01 --to 2024-12-31 --partial --walk 504,126 --open
+  run --relaxed [--rs] [--market] [--strict]    run / research --minutes bars.csv --universe members.json
   node terminal/cli.mjs demo --open
   node terminal/cli.mjs run --input prices --from 2025-01-01 --to 2025-12-31
   node terminal/cli.mjs run --download MU,AMD,SMCI,SPY,QQQ --from 2025-01-01 --to 2025-12-31 --open
@@ -91,7 +97,7 @@ async function main() {
     console.log(usage);
     return;
   }
-  const flags = ['partial', 'open', 'market', 'relative'];
+  const flags = ['partial', 'open', 'market', 'relative', 'rs', 'strict', 'relaxed'];
   const strings = [
     'from',
     'to',
@@ -106,6 +112,7 @@ async function main() {
     'split',
     'universe',
     'walk',
+    'minutes',
   ];
   const { values: a } = parseArgs({
     args,
@@ -115,7 +122,13 @@ async function main() {
   });
   if (command === 'migrate') return migrate(a);
   const synthetic = command === 'demo';
-  if (!synthetic && command !== 'run') throw Error(usage);
+  const study = command === 'research';
+  if (study && a.walk && !/^\d+,\d+$/.test(a.walk)) throw Error('Use --walk trainDays,testDays');
+  if (study && (a.strategy || a.market || a.relative || a.rs || a.strict || a.split || a.costs))
+    throw Error('Research compares fixed presets. Use run for custom settings.');
+  if (a.strategy && a.relaxed) throw Error('Use either --strategy or --relaxed');
+  if (synthetic && (a.minutes || a.rs)) throw Error('Use real data for minute or ranking tests');
+  if (!synthetic && !study && command !== 'run') throw Error(usage);
   if (synthetic && (a.input || a.download || a.universe || a.symbols || a.market || a.relative))
     throw Error('Use run for market data');
   if (!synthetic && Boolean(a.input) === Boolean(a.download))
@@ -124,7 +137,12 @@ async function main() {
   const to = checkDate(a.to ?? (synthetic ? '2025-12-31' : ''));
   if (to <= from) throw Error('Invalid date interval');
   if (a.split && a.walk) throw Error('Use one validation mode per run');
-  const strategy = a.strategy ? strategyConfig(await json(a.strategy)) : {};
+  const strategy =
+    study || a.relaxed
+      ? { strategy: relaxed, strategyVersion: 'Relaxed Long 3/20' }
+      : a.strategy
+        ? strategyConfig(await json(a.strategy))
+        : {};
   const universe = a.universe ? await json(a.universe) : {};
   if (!universe || Array.isArray(universe) || typeof universe !== 'object')
     throw Error('Invalid universe file');
@@ -136,6 +154,8 @@ async function main() {
     slots: Number(a.slots ?? 5),
     market: !!a.market,
     relative: !!a.relative,
+    rs: !!a.rs,
+    strict: !!a.strict,
     partial: !!a.partial,
     synthetic,
     universe,
@@ -151,25 +171,30 @@ async function main() {
       : await download(uniqueTickers(a.download), from, to, warmup);
   let series = data.series;
   const members = Object.keys(universe);
+  if (a.universe && !members.length) throw Error('Empty universe file');
   if (members.length) {
     for (const s of members) {
       const m = universe[s];
-      if (
-        ['SPY', 'QQQ'].includes(s) ||
-        symbolName(s) !== s ||
-        !m?.from ||
-        !m?.to ||
-        checkDate(m.from) > checkDate(m.to)
-      )
-        throw Error('Invalid membership: ' + s);
+      if (['SPY', 'QQQ'].includes(s) || symbolName(s) !== s) throw Error('Invalid membership: ' + s);
+      intervals(m, s, checkDate);
     }
   }
   if (a.symbols || members.length) {
     const selected = a.symbols ? uniqueTickers(a.symbols) : members;
     for (const s of selected) if (!series[s]) throw Error('Missing ticker ' + s);
+    if (a.symbols && members.length)
+      cfg.universe = Object.fromEntries(
+        selected.filter((s) => !['SPY', 'QQQ'].includes(s)).map((s) => [s, universe[s]]),
+      );
     series = Object.fromEntries(
       Object.entries(series).filter(([s]) => selected.includes(s) || ['SPY', 'QQQ'].includes(s)),
     );
+  }
+  if (a.minutes) {
+    const rows = /[.]csv$/i.test(a.minutes)
+      ? csvRows((await readFile(a.minutes, 'utf8')).replace(/^\uFEFF/, ''))
+      : await json(a.minutes);
+    cfg.minutes = indexMinutes(rows, series);
   }
   const run = (start, end) => {
     const r = runPortfolio(series, { ...cfg, from: start, to: end });
@@ -188,10 +213,59 @@ async function main() {
     if (cut <= from || cut >= to) throw Error('Split must be inside interval');
     r.split = [run(from, addDays(cut, -1)), run(cut, to)];
   }
-  if (a.walk) r.walk = windows(series, cfg, a.walk);
+  if (study) r.study = compare(series, cfg, r, a.walk);
+  else if (a.walk) r.walk = windows(series, cfg, a.walk);
   const dir = await newFolder(a.output, command);
   if (data.rows) await save(dir, 'prices.json', { price_data: data.rows });
   await save(dir, 'result.json', r);
+  await save(
+    dir,
+    'execution.csv',
+    csv(r.execution.events, ['symbol', 'date', 'entryDate', 'kind', 'time', 'resolution']),
+  );
+  if (r.study) {
+    const fields = [
+      'name',
+      'count',
+      'returnPct',
+      'maxDrawdownPct',
+      'profitFactor',
+      'sharpe',
+      'avgGrossPct',
+      'unresolved',
+    ];
+    await save(dir, 'comparison.csv', csv(r.study.scenarios, fields));
+    console.table(r.study.scenarios.map((row) => Object.fromEntries(fields.map((k) => [k, row[k]]))));
+    const f = r.study.forward;
+    if (f) {
+      await save(
+        dir,
+        'forward.csv',
+        csv(f.folds, [
+          'trainFrom',
+          'trainTo',
+          'from',
+          'to',
+          'choice',
+          'fallback',
+          'count',
+          'returnPct',
+          'baselinePct',
+        ]),
+      );
+      console.log(
+        '前進驗證',
+        f.folds.length,
+        '段 · 選模',
+        f.returnPct + '%',
+        '· 同期固定基準',
+        f.baselinePct + '%',
+        '· 未用尾段',
+        f.unused,
+        '日',
+      );
+    }
+  }
   await save(
     dir,
     'trades.csv',
@@ -221,6 +295,10 @@ async function main() {
       'direction',
       'rank',
       'score',
+      'rsRank',
+      'rsSize',
+      'excess20',
+      'excess50',
       'gain1m',
       'adr',
       'stopPrice',
@@ -230,7 +308,7 @@ async function main() {
   );
   await save(dir, 'equity.csv', csv(r.curve, ['date', 'equity', 'drawdown', 'grossPct', 'positions']));
   await save(dir, 'index.html', report(r));
-  console.log('Backtest V2.2 ·', r.first, '→', r.last, '· USD', r.capital);
+  console.log('Backtest V2.3 ·', r.first, '→', r.last, '· USD', r.capital);
   for (const w of r.warnings) console.warn(w);
   console.table(
     r.diagnostics.map((d) => ({

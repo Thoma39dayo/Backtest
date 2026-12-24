@@ -36,12 +36,94 @@ function chart(r) {
   ${[0, 0.5, 1].map((t, i) => `<text x="${100 + 870 * t}" y="231" text-anchor="${['start', 'middle', 'end'][i]}">${r.curve[Math.round(t * (r.curve.length - 1))].date}</text>`).join('')}
   </svg>`;
 }
+function studyReport(r) {
+  const study = r.study,
+    f = study?.forward,
+    e = r.execution;
+  const rows = study
+    ? '<section><h2>V2.3　策略比較</h2><p>上方權益與下方交易紀錄採用 Relaxed Long。四組策略均只做多，ADR 最少 3%，20 日升幅最少 20%。RS 選取相對 SPY 的 20 及 50 日平均超額升幅為正、在當日有效股票中排名前半的股票。大市過濾只在 SPY 收市高於 EMA50 時開新倉。</p>' +
+      table(
+        ['策略', '交易', '累計回報', '最大回撤', '盈虧因子', 'Sharpe', '平均倉位', '次序未明'],
+        study.scenarios.map((s) => [
+          s.name,
+          s.count,
+          pct(s.returnPct),
+          pct(s.maxDrawdownPct),
+          fmt(s.profitFactor),
+          fmt(s.sharpe),
+          pct(s.avgGrossPct),
+          s.unresolved,
+        ]),
+      ) +
+      '<p>最後兩行沿用 Relaxed Long。保守情境假設同一根價格柱內先減倉再觸發保本止損。較高成本另計單邊滑點 0.10%、全價差 0.05% 及每次成交 $1。</p></section>'
+    : '';
+  const walk = f
+    ? '<section><h2>滾動前進驗證　' +
+      f.folds.length +
+      ' 段</h2><p>每段以前 ' +
+      f.train +
+      ' 個交易日選策略，再測試其後 ' +
+      f.test +
+      ' 日。訓練期至少 10 筆交易，按 Sharpe 最高者選取，無合資格策略時沿用基準。各測試段獨立起步並平倉，再複合計算回報。最後 ' +
+      f.unused +
+      ' 日不足一段，未計入。</p><b>選模累計 ' +
+      pct(f.returnPct) +
+      '　同期固定基準 ' +
+      pct(f.baselinePct) +
+      '　選模最大回撤 ' +
+      pct(f.maxDrawdownPct) +
+      '</b>' +
+      table(
+        ['訓練結束', '測試開始', '測試結束', '選用策略', '交易', '選模回報', '固定基準'],
+        f.folds.map((t) => [
+          t.trainTo,
+          t.from,
+          t.to,
+          t.choice + (t.fallback ? '（預設）' : ''),
+          t.count,
+          pct(t.returnPct),
+          pct(t.baselinePct),
+        ]),
+      ) +
+      '<p>這些期間與完整回測涵蓋的日期及持倉方式不同。曾用作研究的資料仍有事後選擇偏差。</p></section>'
+    : '';
+  const resolution = {
+    stop_first: '原止損優先',
+    daily_rule: '按收市判定',
+    trim_then_stop: '減倉後止損',
+    minute_resolved: '分鐘線已分辨',
+  };
+  const tape =
+    '<section><h2>成交次序核查</h2><p>有持倉並使用分鐘線的股票交易日共 ' +
+    e.usedSessions.length +
+    ' 個，輸入共 ' +
+    e.providedSessions +
+    ' 個。其餘沿用日線。原止損與減倉價同時觸及且先後不明時，先計原止損。減倉與保本價次序不明時，' +
+    (e.strict ? '先計減倉再止損。' : '按收市價判定是否離場。') +
+    '</p>' +
+    (e.events.length
+      ? table(
+          ['股票', '入場日', '需核實日期', '紐約時間', '觸價組合', '處理方式'],
+          e.events.map((x) => [
+            x.symbol,
+            x.entryDate,
+            x.date,
+            x.time || '日線',
+            x.kind === 'stop_or_target' ? '原止損及減倉' : '減倉及保本',
+            resolution[x.resolution],
+          ]),
+        )
+      : '<p>本次沒有偵測到這兩類次序衝突。</p>') +
+    '</section>';
+  return rows + walk + tape;
+}
 export function report(r) {
   const a = r.summary;
   const label = {
     invalid_gap: '開市止損失效',
     exposure: '持倉上限',
     market: '大市過濾',
+    rs: '相對強度過濾',
     held: '已有持倉',
     slots: '持倉數上限',
     filled: '已成交',
@@ -69,7 +151,7 @@ export function report(r) {
   summary{font-size:17px;font-weight:600;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}
   @media print{body{background:white;padding:8px}.scroll{max-height:none}section{break-inside:avoid}}
   </style>
-  <header><div><b>MARTIN LUK　 /　 PORTFOLIO　 2.2</b><h1>組合回測報告</h1></div>
+  <header><div><b>MARTIN LUK　 /　 PORTFOLIO　 2.3</b><h1>${r.study ? 'Relaxed Long 研究報告' : '組合回測報告'}</h1></div>
   <div>${r.first}　—　${r.last}<br><small>${r.curve.length} 個交易日　·　${r.diagnostics.length} 隻股票　·　次日開市成交</small></div></header>
   ${r.warnings.length ? '<aside>' + r.warnings.map(esc).join('<br>') + '</aside>' : ''}
   <div class="k">${[
@@ -84,7 +166,8 @@ export function report(r) {
     .join('')}</div>
   <section><div class="row"><h2>每日權益</h2><small>本金 $${fmt(r.capital, 0)}　·　SPY ${pct(r.benchmarks.SPY)}　·　QQQ ${pct(r.benchmarks.QQQ)}</small></div>
   <div class="scroll">${chart(r)}</div>
-  <p>平均收市總持倉 ${pct(a.avgGrossPct)}　·　新倉總持倉上限 ${pct(r.params.maxExposure)}　·　每筆風險 ${pct(r.params.riskPerTrade)}　·　最多 ${r.slots} 個持倉　·　排名${r.relative ? '相對 SPY' : '按動量'}　·　大市過濾${r.market ? '開啟' : '關閉'}</p></section>
+  <p>平均收市總持倉 ${pct(a.avgGrossPct)}　·　新倉總持倉上限 ${pct(r.params.maxExposure)}　·　每筆風險 ${pct(r.params.riskPerTrade)}　·　最多 ${r.slots} 個持倉　·　排名${r.execution.rs ? '按 20 / 50 日相對強度' : r.relative ? '相對 SPY' : '按動量'}　·　大市過濾${r.market ? '開啟' : '關閉'}</p></section>
+  ${studyReport(r)}
   <section><h2>多空表現</h2>
   ${table(
     ['方向', '交易', '盈利', '虧損', '勝率', '盈虧因子', '每筆平均 USD', '淨盈虧 USD'],
@@ -171,12 +254,13 @@ export function report(r) {
     ]),
   )}</details>
   <details open><summary>信號與成交紀錄　${r.signals.length}</summary>${table(
-    ['信號日', '股票', '方向', '排名', 'ADR', '20 日變幅', '狀態', '成交日'],
+    ['信號日', '股票', '方向', '排名', 'RS 名次', 'ADR', '20 日變幅', '狀態', '成交日'],
     r.signals.map((s) => [
       s.date,
       s.symbol,
       s.direction,
       s.rank ?? '—',
+      s.rsRank ? s.rsRank + ' / ' + s.rsSize : '—',
       pct(s.adr),
       pct(s.gain1m),
       label[s.status],

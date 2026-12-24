@@ -11,7 +11,7 @@ export function symbolName(value) {
   return s;
 }
 
-function csvRows(text) {
+export function csvRows(text) {
   let field = '',
     row = [],
     quoted = false;
