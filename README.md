@@ -1,5 +1,12 @@
 # Martin Luk 策略回测与回归测试平台
 
+## V2.2 本機組合回測
+
+在專案根目錄使用 Node.js 24 執行 `node terminal/start.mjs`，選 1 試跑。毋須飛書或安裝 npm 依賴。支援本機行情、每日掃描、共用資金組合、分段驗證、離線報告及飛書 JSON 備份匯入。詳見 [Mac 使用及搬遷指南](terminal/README.md)。
+
+下方說明適用於原有飛書網站。
+
+
 量化策略研究工具，实现 Martin Luk（2025 US Investing Championship 冠军）的回调交易策略：
 支持策略参数配置、真实历史行情下载 / CSV 导入、单次回测、多窗口回归测试与多标的基准对比。
 

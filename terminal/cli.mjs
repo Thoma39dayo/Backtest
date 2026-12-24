@@ -1,0 +1,271 @@
+#!/usr/bin/env node
+import { parseArgs } from 'node:util';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { addDays, getUsTradingDays } from '../server/modules/data-import/trading-calendar.ts';
+import { buildWindows, summarize, MAX_RESULTS } from '../server/modules/regression/regression-math.ts';
+import { checkDate, runPortfolio, defaults } from './portfolio.mjs';
+import { demo, download, normalize, readPrices, strategyConfig, symbolName } from './data.mjs';
+import { report } from './report.mjs';
+
+const usage = `Backtest 2.2 · Node 24 · 本機運行
+  node terminal/cli.mjs demo --open
+  node terminal/cli.mjs run --input prices --from 2025-01-01 --to 2025-12-31
+  node terminal/cli.mjs run --download MU,AMD,SMCI,SPY,QQQ --from 2025-01-01 --to 2025-12-31 --open
+  node terminal/cli.mjs migrate --input export.json
+  --capital 100000 --slots 5 --strategy settings.json --costs costs.json
+  --universe members.json --market (SPY EMA) --relative (SPY 20d) --partial (允許上市較晚，仍須預熱)
+  --split 2025-07-01  或  --walk 60,20    --output backtest-local --open`;
+const json = async (path) => JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
+async function newFolder(root, prefix) {
+  const path = resolve(root ?? 'backtest-local');
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  return mkdtemp(join(path, prefix + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '-'));
+}
+const save = (dir, name, value) =>
+  writeFile(join(dir, name), typeof value === 'string' ? value : JSON.stringify(value), {
+    flag: 'wx',
+    mode: 0o600,
+  });
+async function migrate(a) {
+  if (!a.input) throw Error('Supply --input with a JSON export');
+  const backup = await readFile(a.input);
+  const obj = JSON.parse(backup.toString('utf8').replace(/^\uFEFF/, ''));
+
+  const rows = obj.price_data ?? obj.priceData;
+  if (!Array.isArray(rows)) throw Error('Expected a JSON object with price_data');
+  const real = rows.filter(
+    (r) => !/^DEMO(?:-|$)/i.test(r.symbol) && (r.data_source ?? r.dataSource) !== 'SYNTHETIC',
+  );
+  const { series } = normalize(real);
+  const strategies = obj.strategy ?? obj.strategies ?? [];
+  if (!Array.isArray(strategies)) throw Error('Expected a strategy array');
+  const dir = await newFolder(a.output, 'archive');
+  await writeFile(join(dir, 'archive.json'), backup, { flag: 'wx', mode: 0o600 });
+  await save(dir, 'prices.json', { price_data: real });
+  for (const [i, s] of strategies.entries()) await save(dir, 'strategy-' + (i + 1) + '.json', s);
+  console.table(
+    Object.fromEntries(
+      Object.entries(obj)
+        .filter(([, v]) => Array.isArray(v))
+        .map(([k, v]) => [k, v.length]),
+    ),
+  );
+  console.log('Local archive:', dir, '\nTradable price series:', Object.keys(series).join(', '));
+  console.log('Use --input "' + join(dir, 'prices.json') + '"');
+}
+function uniqueTickers(list) {
+  return [...new Set(list.split(',').map(symbolName))];
+}
+function windows(series, cfg, value) {
+  if (!/^\d+,\d+$/.test(value)) throw Error('Expected --walk 60,20');
+  const [train, test] = value.split(',').map(Number);
+  const sessions = getUsTradingDays(cfg.from, cfg.to, 20001);
+  const specs = buildWindows(sessions.length, train, test, 'walk_forward');
+  if (!specs.length || specs.length > MAX_RESULTS)
+    throw Error('Walk-forward requires 1 to ' + MAX_RESULTS / 2 + ' complete pairs');
+  const observations = specs.map((w) => {
+    const from = sessions[w.startIdx],
+      to = sessions[w.endIdx];
+    const r = runPortfolio(series, { ...cfg, from, to });
+    return {
+      ...w,
+      from,
+      to,
+      returnPct: 100 * (r.summary.finalEquity / cfg.capital - 1),
+      sharpe: r.summary.sharpe,
+      trades: r.summary.count,
+    };
+  });
+  return { train, test, summary: summarize(observations, 'walk_forward'), observations };
+}
+function csv(items, keys) {
+  const field = (x) => '"' + String(x ?? '').replaceAll('"', '""') + '"';
+  return [keys.join(','), ...items.map((t) => keys.map((k) => field(t[k])).join(','))].join('\n') + '\n';
+}
+async function main() {
+  const args = process.argv.slice(2);
+  const command = args.shift();
+  if (!command || ['help', '--help', '-h'].includes(command)) {
+    console.log(usage);
+    return;
+  }
+  const flags = ['partial', 'open', 'market', 'relative'];
+  const strings = [
+    'from',
+    'to',
+    'capital',
+    'slots',
+    'input',
+    'output',
+    'strategy',
+    'costs',
+    'download',
+    'symbols',
+    'split',
+    'universe',
+    'walk',
+  ];
+  const { values: a } = parseArgs({
+    args,
+    options: Object.fromEntries(
+      [...strings, ...flags].map((k) => [k, { type: flags.includes(k) ? 'boolean' : 'string' }]),
+    ),
+  });
+  if (command === 'migrate') return migrate(a);
+  const synthetic = command === 'demo';
+  if (!synthetic && command !== 'run') throw Error(usage);
+  if (synthetic && (a.input || a.download || a.universe || a.symbols || a.market || a.relative))
+    throw Error('Use run for market data');
+  if (!synthetic && Boolean(a.input) === Boolean(a.download))
+    throw Error('Use either --input or --download');
+  const from = checkDate(a.from ?? (synthetic ? '2025-01-01' : ''));
+  const to = checkDate(a.to ?? (synthetic ? '2025-12-31' : ''));
+  if (to <= from) throw Error('Invalid date interval');
+  if (a.split && a.walk) throw Error('Use one validation mode per run');
+  const strategy = a.strategy ? strategyConfig(await json(a.strategy)) : {};
+  const universe = a.universe ? await json(a.universe) : {};
+  if (!universe || Array.isArray(universe) || typeof universe !== 'object')
+    throw Error('Invalid universe file');
+  const cfg = {
+    ...strategy,
+    from,
+    to,
+    capital: Number(a.capital ?? 100000),
+    slots: Number(a.slots ?? 5),
+    market: !!a.market,
+    relative: !!a.relative,
+    partial: !!a.partial,
+    synthetic,
+    universe,
+    costs: a.costs ? await json(a.costs) : {},
+  };
+  const params = { ...defaults, ...strategy.strategy };
+  const warmup = Math.max(51, params.emaSlow + 1, params.anchorLookback);
+  if (!Number.isInteger(warmup) || warmup > 501) throw Error('Invalid warm-up settings');
+  const data = synthetic
+    ? { series: demo(), metadata: { source: 'synthetic' } }
+    : a.input
+      ? await readPrices(a.input)
+      : await download(uniqueTickers(a.download), from, to, warmup);
+  let series = data.series;
+  const members = Object.keys(universe);
+  if (members.length) {
+    for (const s of members) {
+      const m = universe[s];
+      if (
+        ['SPY', 'QQQ'].includes(s) ||
+        symbolName(s) !== s ||
+        !m?.from ||
+        !m?.to ||
+        checkDate(m.from) > checkDate(m.to)
+      )
+        throw Error('Invalid membership: ' + s);
+    }
+  }
+  if (a.symbols || members.length) {
+    const selected = a.symbols ? uniqueTickers(a.symbols) : members;
+    for (const s of selected) if (!series[s]) throw Error('Missing ticker ' + s);
+    series = Object.fromEntries(
+      Object.entries(series).filter(([s]) => selected.includes(s) || ['SPY', 'QQQ'].includes(s)),
+    );
+  }
+  const run = (start, end) => {
+    const r = runPortfolio(series, { ...cfg, from: start, to: end });
+    r.dataSource = data.metadata;
+    for (const [s, label] of Object.entries(data.metadata)) {
+      if (r.sources[s] && label.endsWith(' / raw'))
+        r.warnings.push(s + ' 未復權，拆股及派息可能影響結果。');
+      if (r.sources[s] && label.startsWith('polygon / '))
+        r.warnings.push(s + ' Polygon 只計拆股，不含現金股息。');
+    }
+    return r;
+  };
+  const r = run(from, to);
+  if (a.split) {
+    const cut = checkDate(a.split);
+    if (cut <= from || cut >= to) throw Error('Split must be inside interval');
+    r.split = [run(from, addDays(cut, -1)), run(cut, to)];
+  }
+  if (a.walk) r.walk = windows(series, cfg, a.walk);
+  const dir = await newFolder(a.output, command);
+  if (data.rows) await save(dir, 'prices.json', { price_data: data.rows });
+  await save(dir, 'result.json', r);
+  await save(
+    dir,
+    'trades.csv',
+    csv(r.trades, [
+      'symbol',
+      'direction',
+      'signalDate',
+      'entryDate',
+      'exitDate',
+      'entryPrice',
+      'initialStop',
+      'quantity',
+      'pnl',
+      'r',
+      'fees',
+      'borrow',
+      'slippage',
+      'reason',
+    ]),
+  );
+  await save(
+    dir,
+    'signals.csv',
+    csv(r.signals, [
+      'date',
+      'symbol',
+      'direction',
+      'rank',
+      'score',
+      'gain1m',
+      'adr',
+      'stopPrice',
+      'status',
+      'fillDate',
+    ]),
+  );
+  await save(dir, 'equity.csv', csv(r.curve, ['date', 'equity', 'drawdown', 'grossPct', 'positions']));
+  await save(dir, 'index.html', report(r));
+  console.log('Backtest V2.2 ·', r.first, '→', r.last, '· USD', r.capital);
+  for (const w of r.warnings) console.warn(w);
+  console.table(
+    r.diagnostics.map((d) => ({
+      ticker: d.symbol,
+      days: d.ready,
+      ADR: d.adr,
+      momentum: d.momentum,
+      trend: d.trend,
+      signals: d.signal,
+      filled: d.opened,
+    })),
+  );
+  const s = r.summary;
+  console.log(
+    'Return',
+    s.returnPct + '%',
+    '· Equity USD',
+    s.finalEquity,
+    '· Max DD',
+    s.maxDrawdownPct + '%',
+  );
+  console.log('Trades', s.count, '· PF', s.profitFactor ?? 'N/A', '· Sharpe', s.sharpe ?? 'N/A');
+  console.log('SPY / QQQ (%)', r.benchmarks);
+  if (r.split) console.table(r.split.map((p) => ({ from: p.first, to: p.last, ...p.summary })));
+  if (r.walk) console.log('Walk-forward', r.walk.summary);
+  const path = join(dir, 'index.html');
+  console.log('Report:', path);
+  if (a.open) {
+    const open = process.platform === 'darwin' ? 'open' : 'xdg-open';
+    spawn(open, [path], { stdio: 'ignore' }).on('error', () =>
+      console.warn('Open the HTML file manually'),
+    );
+  }
+}
+main().catch((e) => {
+  console.error('Backtest:', e.message);
+  process.exitCode = 1;
+});
