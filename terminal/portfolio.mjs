@@ -127,12 +127,14 @@ export function runPortfolio(series, options) {
   if (!synthetic && !Object.keys(universe).length)
     warnings.push('固定股票池可能有倖存者偏差，未校正歷史成分股。');
   if (Object.keys(universe).length) {
+    const undated = [];
     for (const [sym, member] of Object.entries(universe)) {
       if (!symbols.includes(sym)) throw Error('Missing ticker ' + sym);
       const ranges = intervals(member, sym, checkDate);
-      if (ranges.some((m) => !m.knownFrom || !m.knownTo))
-        warnings.push(sym + ' 成分變動缺公告日，請核實當時是否已知。');
+      if (ranges.some((m) => !m.knownFrom || !m.knownTo)) undated.push(sym);
     }
+    if (undated.length)
+      warnings.push(undated.length + ' 個代號缺公告日，按有效期尾收市離場，可能有前視偏差。');
   }
   const diagnostics = [],
     sources = {},
@@ -448,7 +450,7 @@ export function runPortfolio(series, options) {
   const mean = returns.reduce((s, x) => s + x, 0) / returns.length;
   const sd = Math.sqrt(returns.reduce((s, x) => s + (x - mean) ** 2, 0) / (returns.length - 1));
   return {
-    engineVersion: '2.3',
+    engineVersion: '2.4',
     execution: {
       strict,
       rs,

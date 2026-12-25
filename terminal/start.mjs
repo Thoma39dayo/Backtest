@@ -37,13 +37,28 @@ async function saved() {
 try {
   for (;;) {
     console.log(
-      '\nBacktest 2.3　/　本機組合回測\n  1　離線示範\n  2　下載美股日線並回測\n  3　用本機 CSV 或 JSON 回測\n  4　匯入飛書 JSON 備份\n  5　重用已匯入或下載嘅日線\n  6　V2.3 研究比較及前進驗證（本機日線）\n  0　離開',
+      '\nBacktest 2.4　/　本機組合回測\n  1　離線示範\n  2　下載美股日線並回測\n  3　用本機 CSV 或 JSON 回測\n  4　匯入飛書 JSON 備份\n  5　重用已匯入或下載嘅日線\n  6　V2.3 研究比較及前進驗證（本機日線）\n  7　V2.4 歷史股票池比較（2018–2024）\n  0　離開',
     );
     const mode = await ask('選擇', '1');
     if (mode === '0') break;
     const args = [];
     if (mode === '1') args.push('demo', '--open');
-    else if (mode === '4') args.push('migrate', '--input', await pathPrompt());
+    else if (mode === '7') {
+      console.log('請拖入之前七年日線檔，需包含原股票池及 SPY。');
+      args.push('breadth', '--open', '--input', await pathPrompt());
+      const folder = await ask('歷史報價 CSV 資料夾', 'backtest-local/cache24/quotes');
+      try {
+        await access(folder);
+      } catch {
+        console.log('請先用 Terminal 按 README 執行 terminal/prices24.py 準備報價。');
+        continue;
+      }
+      args.push('--quotes', folder);
+      if ((await ask('如有缺漏，列出並排除整個代號再繼續？ y/n', 'n')).toLowerCase() === 'y')
+        args.push('--allow-incomplete');
+      if ((await ask('執行 504 / 126 日前進驗證？ y/n', 'y')).toLowerCase() === 'y')
+        args.push('--walk', '504,126');
+    } else if (mode === '4') args.push('migrate', '--input', await pathPrompt());
     else if (['2', '3', '5', '6'].includes(mode)) {
       const study = mode === '6';
       args.push(study ? 'research' : 'run', '--open');

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { panel, snapshot, measure } from './breadth.mjs';
 import { compare, relaxed } from './research.mjs';
 import { indexMinutes } from './execution.mjs';
 import { intervals } from './selection.mjs';
@@ -13,7 +14,8 @@ import { checkDate, runPortfolio, defaults } from './portfolio.mjs';
 import { demo, download, normalize, readPrices, strategyConfig, symbolName } from './data.mjs';
 import { report } from './report.mjs';
 
-const usage = `Backtest 2.3 · Node 24 · 本機運行
+const usage = `Backtest 2.4 · Node 24 · 本機運行
+  node terminal/cli.mjs breadth --input prices.json --allow-incomplete --walk 504,126 --open
   node terminal/cli.mjs research --input prices.json --from 2018-01-01 --to 2024-12-31 --partial --walk 504,126 --open
   run --relaxed [--rs] [--market] [--strict]    run / research --minutes bars.csv --universe members.json
   node terminal/cli.mjs demo --open
@@ -97,7 +99,7 @@ async function main() {
     console.log(usage);
     return;
   }
-  const flags = ['partial', 'open', 'market', 'relative', 'rs', 'strict', 'relaxed'];
+  const flags = ['allow-incomplete', 'partial', 'open', 'market', 'relative', 'rs', 'strict', 'relaxed'];
   const strings = [
     'from',
     'to',
@@ -113,6 +115,7 @@ async function main() {
     'universe',
     'walk',
     'minutes',
+    'quotes',
   ];
   const { values: a } = parseArgs({
     args,
@@ -122,7 +125,21 @@ async function main() {
   });
   if (command === 'migrate') return migrate(a);
   const synthetic = command === 'demo';
-  const study = command === 'research';
+  const breadth = command === 'breadth';
+  const study = command === 'research' || breadth;
+  if (!breadth && (a.quotes || a['allow-incomplete']))
+    throw Error('Use breadth for --quotes or --allow-incomplete');
+  if (breadth) {
+    if (!a.input || a.symbols || a.minutes || a.universe || a.download)
+      throw Error(
+        'Use breadth --input core.json [--quotes folder]. Use research for a custom universe or minute tape.',
+      );
+    a.from ??= '2018-01-01';
+    a.to ??= '2024-12-31';
+    a.partial = true;
+    if (a.from < '2018-01-01' || a.to > '2024-12-31')
+      throw Error('Membership snapshot is valid for 2018–2024 only');
+  }
   if (study && a.walk && !/^\d+,\d+$/.test(a.walk)) throw Error('Use --walk trainDays,testDays');
   if (study && (a.strategy || a.market || a.relative || a.rs || a.strict || a.split || a.costs))
     throw Error('Research compares fixed presets. Use run for custom settings.');
@@ -169,6 +186,28 @@ async function main() {
     : a.input
       ? await readPrices(a.input)
       : await download(uniqueTickers(a.download), from, to, warmup);
+  let pool, core;
+  if (breadth) {
+    if (!data.series.SPY) throw Error('The original input must include SPY');
+    console.log('核對歷史成分及日線…');
+    pool = await panel(
+      a.quotes ?? 'backtest-local/cache24/quotes',
+      await snapshot(),
+      from,
+      to,
+      a['allow-incomplete'],
+    );
+    core = { series: data.series, metadata: data.metadata };
+    const benchmarks = Object.keys(data.series).filter((s) => s === 'SPY' || s === 'QQQ');
+    data.series = { ...pool.series };
+    data.metadata = { ...pool.metadata };
+    for (const s of benchmarks) {
+      data.series[s] = core.series[s];
+      data.metadata[s] = core.metadata[s];
+    }
+    cfg.universe = pool.universe;
+    console.log('歷史樣本', pool.coverage);
+  }
   let series = data.series;
   const members = Object.keys(universe);
   if (a.universe && !members.length) throw Error('Empty universe file');
@@ -208,6 +247,32 @@ async function main() {
     return r;
   };
   const r = run(from, to);
+  if (breadth) {
+    if (r.diagnostics.reduce((sum, d) => sum + d.ready, 0) !== pool.coverage.readyDays)
+      throw Error('Eligibility audit mismatch');
+    r.breadth = measure(pool, core, cfg, r);
+    const c = pool.coverage;
+    r.warnings.unshift(
+      '歷史樣本可用 ' +
+        c.included +
+        '/' +
+        c.requested +
+        ' 個代號，成分交易日覆蓋 ' +
+        c.pct +
+        '%。缺少部分退市報價，合併組亦保留事後選定的原股票池。',
+    );
+    console.table(
+      r.breadth.rows.map(({ name, count, returnPct, cagr, maxDrawdownPct, sharpe }) => ({
+        name,
+        count,
+        returnPct,
+        cagr,
+        maxDrawdownPct,
+        sharpe,
+      })),
+    );
+    if (a.walk) console.log('正執行歷史樣本策略比較及滾動驗證…');
+  }
   if (a.split) {
     const cut = checkDate(a.split);
     if (cut <= from || cut >= to) throw Error('Split must be inside interval');
@@ -218,6 +283,27 @@ async function main() {
   const dir = await newFolder(a.output, command);
   if (data.rows) await save(dir, 'prices.json', { price_data: data.rows });
   await save(dir, 'result.json', r);
+  if (breadth) {
+    const b = r.breadth;
+    await save(dir, 'breadth.csv', csv(b.rows, Object.keys(b.rows[0])));
+    await save(dir, 'coverage.csv', csv(b.audit, Object.keys(b.audit[0])));
+    await save(dir, 'coverage-daily.csv', csv(b.days, Object.keys(b.days[0])));
+    await save(
+      dir,
+      'expanded-trades.csv',
+      csv(b.expandedTrades, ['symbol', 'signalDate', 'entryDate', 'exitDate', 'reason', 'pnl', 'r']),
+    );
+    await save(
+      dir,
+      'expanded-execution.csv',
+      csv(b.expandedEvents, ['symbol', 'date', 'entryDate', 'kind', 'time', 'resolution']),
+    );
+    await save(
+      dir,
+      'expanded-equity.csv',
+      csv(b.expandedCurve, ['date', 'equity', 'drawdown', 'grossPct', 'positions']),
+    );
+  }
   await save(
     dir,
     'execution.csv',
@@ -308,7 +394,7 @@ async function main() {
   );
   await save(dir, 'equity.csv', csv(r.curve, ['date', 'equity', 'drawdown', 'grossPct', 'positions']));
   await save(dir, 'index.html', report(r));
-  console.log('Backtest V2.3 ·', r.first, '→', r.last, '· USD', r.capital);
+  console.log('Backtest V2.4 ·', r.first, '→', r.last, '· USD', r.capital);
   for (const w of r.warnings) console.warn(w);
   console.table(
     r.diagnostics.map((d) => ({

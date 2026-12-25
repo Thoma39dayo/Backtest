@@ -1,14 +1,62 @@
-# Backtest V2.3 · Mac 本機版
+# Backtest V2.4 · 歷史股票池研究
+
+## Mac 快速開始
+
+原本 V2.3 功能仍可單靠 Node.js 24 使用。新選項 7 可以讀本機 CSV，亦可先用 Python 3.11 或以上的獨立環境準備歷史行情。以下指令建立新目錄，不會修改 V2.3。首次下載四個 Parquet 檔約 514 MB，連同 CSV、Python 套件及暫存建議預留 1 GB。資料只供本機研究，請先查看下方數據來源及適用條款。
+
+```sh
+cd ~
+git clone --depth 1 --branch feat/v2.4-universe https://github.com/Thoma39dayo/Backtest.git Backtest-V24
+cd Backtest-V24
+python3 -m venv backtest-local/venv
+backtest-local/venv/bin/python -m pip install pyarrow numpy
+backtest-local/venv/bin/python terminal/prices24.py
+node terminal/start.mjs
+```
+
+1. 選 7，從 Finder 拖入原有七年日線檔（原股票池加 SPY，QQQ 可選）。用 2018–2024 的檔案，不要選只有 2025 的檔案。
+2. 歷史報價資料夾按 Enter。完整性檢查預設為嚴格。若接受缺漏及倖存者偏差，輸入 y 允許排除不完整代號，報告保留原因。想核對缺失的股票，可先選 n。
+3. 需要前進驗證就按 Enter。短期測試請用下方 CLI 自訂日期及窗口。
+4. 日後只需 `cd ~/Backtest-V24` 及 `node terminal/start.mjs`。下載中斷可重跑準備指令，已通過 SHA-256 驗證的檔案會重用。完整 quotes 目錄不會被覆蓋。
+
+或使用以下指令，更換 --input 的檔案路徑即可。
+
+```sh
+node terminal/cli.mjs breadth --input "$HOME/Downloads/prices(1).json" \
+  --allow-incomplete --walk 504,126 --open
+```
+
+### 比較方式
+
+- 適用範圍為 2018-01-01 至 2024-12-31，可用 --from、--to 選擇子區間。每組預設共用十萬美元，原有 Relaxed Long 設定不變。期初資料不足時等待 51 根日線預熱。
+- 原股票池沿用 --input 的全部可交易股票。歷史樣本只交易符合歷史有效期及覆蓋檢查的股票。合併組保留原檔的全部可用交易歷史，其他股票才按歷史有效期限制。重疊代號只使用原檔一次。三組以相同的 SPY 及可選 QQQ 作基準。
+- 合併組另以較高成本和保守日內次序重跑，再獨立剔除合併組事後盈利最多的代號重跑。保守情境設每次佣金 $1、單邊滑點 0.10% 及全價差 0.05%。其餘情境沿用 0.05% 單邊滑點、零佣金。年化回報按首尾交易日含當日的日數除以 365.2425 計算年期。
+- V2.3 的六種策略比較和 --walk 只套用於歷史樣本。各組共享資金下會因複利、額度和持倉競爭改變成交，因此合併組與原組的差額不等於新股票交易淨利。所有結果都是日線模擬。
+- 查看 index.html、result.json、breadth.csv（各組表現）、coverage.csv（逐股覆蓋）、coverage-daily.csv（逐日預期、已覆蓋和可評估數）、expanded-trades.csv、expanded-equity.csv、expanded-execution.csv。其餘 V2.3 格式檔案對應歷史樣本。輸出保存在本機 backtest-local 之下。
+- 自備日線時可略過 Python，傳入 --quotes 目錄。按 members-2018-24.json 的代號命名，如 AAPL.csv。CSV 欄位為 symbol,date,open,high,low,close,volume,adj_close。每股一檔，日期 YYYY-MM-DD。需同一復權口徑，建議由 2017 年 9 月起提供，兩段有效期間亦須連續。缺整檔、缺成分交易日、原始未復權、OHLCV 異常會中止。明確指定 --allow-incomplete 才會列出並整股排除。不要將行情提交到 GitHub。
+- 自訂名單、分鐘線重播或明確退市現金結算可沿用下方 research 指令。內置樣本沒有假設退市賠償，缺價不會用其他股票或合成價格代替。
+
+### 歷史樣本的構建及限制
+
+[Jeff McCarrell 的 Nasdaq-100 歷史名單](https://github.com/jmccarrell/n100tickers/tree/734e385d038d8e77ba8504aee9281d3649017113) 使用每年初名單及當年生效變動。[Farrell J. Aultman 的 S&P 500 歷史名單](https://github.com/fja05680/sp500/tree/6dbde3d1160add8a45ce407d226929854229f8c9) 使用 Ticker Intervals，開始日包含，移除生效日不包含。兩份原始名單均為 MIT 許可，見 [MEMBERS-LICENSE.txt](MEMBERS-LICENSE.txt)。
+
+對 S&P 500 當時的原代號按原大小寫以 UTF-8 計 SHA-256，首個位元組小於 64 才納入。固定抽樣規則約選四分之一，無使用價格或盈虧。與全部 Nasdaq-100 當日成分取聯集，合併相鄰有效交易日，存成首尾均包含的區間。為對齊資料商代號，採用 BRK.B→BRK-B、PCLN→BKNG、FB→META、KORS→CPRI、CTL→LUMN、SYMC 及 NLOK→GEN、PKI→RVTY、CDAY→DAY、WLTW→WTW、CTRP→TCOM。沒有將所有收購或代號重用視為同一證券。
+
+[歷史 OHLCV](https://huggingface.co/datasets/weib08/Stocks-Daily-Price/tree/cc1daf08a01d512aeb0d0e8f4b288bf17c7ff21f) 來自第三方存檔。腳本固定版本與四份檔案校驗值，只輸出研究範圍。原始資料未附於此專案。缺少部分退市股票，完整報價篩選仍可能偏向存續股票。有效期由第三方事後重建，沒有完整公告日。最後成分交易日按收市平倉，若當時未知移除安排，可能有前視偏差。此樣本不可視為完整指數、無偏差的歷史市場或獨立樣本外驗證。
+
+---
+
+## V2.3 兼容功能
 
 使用 Node.js 24。只需 Terminal，毋須安裝套件、登入飛書或連接券商。原有網站與 V2.2 日線規則保留。所有回測只作歷史研究。
 
-## 從 V2.2 升級
+### 原有研究模式
 
 在新資料夾啟動。舊行情可以直接重用，不用重新下載。
 
 ```sh
-git clone --depth 1 --branch feat/v2.3-research https://github.com/Thoma39dayo/Backtest.git Backtest-V23
-cd Backtest-V23
+git clone --depth 1 --branch feat/v2.4-universe https://github.com/Thoma39dayo/Backtest.git Backtest-V24
+cd Backtest-V24
 node terminal/start.mjs
 ```
 
@@ -67,6 +115,7 @@ symbol,date,time,open,high,low,close
 | 4 | 讀飛書匯出檔，保留完整備份，另存行情同策略。 |
 | 5 | 重用選項 2 或 4 已保存嘅行情，之後可以離線跑。 |
 | 6 | V2.3 研究比較與滾動前進驗證。 |
+| 7 | 歷史股票池比較。 |
 | 0 | 離開。 |
 
 每次執行會建立獨立嘅 `backtest-local/` 子資料夾。手動打開 `index.html` 可重看報告。另有 `result.json`（包括設定、交易分段成交、每日權益、輸入校驗和）、`signals.csv`、`trades.csv`、`equity.csv`。嘗試保持原有行情來源一致，避免將同一股票唔同復權口徑混合。此目錄已由 Git 忽略。自行放入專案其他位置嘅匯出檔未必受保護。

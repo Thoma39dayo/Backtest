@@ -36,12 +36,96 @@ function chart(r) {
   ${[0, 0.5, 1].map((t, i) => `<text x="${100 + 870 * t}" y="231" text-anchor="${['start', 'middle', 'end'][i]}">${r.curve[Math.round(t * (r.curve.length - 1))].date}</text>`).join('')}
   </svg>`;
 }
+function breadthReport(r) {
+  if (!r.breadth) return '';
+  const b = r.breadth,
+    c = b.coverage;
+  const excluded = b.audit.filter((x) => x.status === 'excluded');
+  const years = [...new Set(r.curve.map((p) => p.date.slice(0, 4)))];
+  const curves = [b.originalCurve, r.curve, b.expandedCurve];
+  const previous = curves.map(() => r.capital);
+  const annual = years.map((y) => [
+    y,
+    ...curves.map((points, k) => {
+      const end = points.findLast((p) => p.date.startsWith(y)).equity;
+      const gain = end / previous[k] - 1;
+      previous[k] = end;
+      return pct(100 * gain);
+    }),
+  ]);
+  return (
+    '<section><h2>加入更多股票後，回報有何變化？</h2><p>每組共用同一筆起始資金，沿用 Relaxed Long。歷史組按成分生效日期調整名單。合併組保留原有 ' +
+    b.coreSymbols.length +
+    ' 隻股票的可用歷史，遇到重疊時優先採用原檔。</p>' +
+    table(
+      [
+        '股票池',
+        '交易',
+        '曾交易股票',
+        '累計回報',
+        '年化',
+        '最大回撤',
+        'PF',
+        'Sharpe',
+        '平均倉位',
+        '盈利最多',
+      ],
+      b.rows.map((s) => [
+        s.name,
+        s.count,
+        s.symbols,
+        pct(s.returnPct),
+        pct(s.cagr),
+        pct(s.maxDrawdownPct),
+        fmt(s.profitFactor),
+        fmt(s.sharpe),
+        pct(s.avgGrossPct),
+        s.best ?? '—',
+      ]),
+    ) +
+    '<p>合併組來自原股票池的交易淨盈虧為 $' +
+    fmt(b.coreNet) +
+    '，額外股票的 ' +
+    b.extraCount +
+    ' 筆交易貢獻 $' +
+    fmt(b.extraNet) +
+    '。共用資金使倉位大小與訊號競爭一同改變，組合相較原版相差 $' +
+    fmt(b.delta) +
+    '。剔除最大贏家屬事後壓力測試。</p>' +
+    '<p>保守情境使用較高成本並假設同一日先減倉再回落至保本價。原股票池經事後選取，合併組同樣有選股偏差。</p>' +
+    table(['年度', '原有固定股票池', '歷史成分樣本', '合併股票池'], annual) +
+    '<h2>歷史樣本覆蓋</h2><p>按日期納入 Nasdaq-100 及以代號雜湊抽樣約四分之一的 S&amp;P 500 成分股。共 ' +
+    c.requested +
+    ' 個代號，其中 ' +
+    c.included +
+    ' 個通過資料檢查。' +
+    fmt(c.coveredDays, 0) +
+    ' / ' +
+    fmt(c.expectedDays, 0) +
+    ' 個成分交易日有合格價格。預熱後每天可評估 ' +
+    c.min +
+    ' 至 ' +
+    c.max +
+    ' 隻，平均 ' +
+    fmt(c.average) +
+    ' 隻。</p>' +
+    '<details><summary>排除紀錄 · ' +
+    excluded.length +
+    ' 個代號</summary>' +
+    table(
+      ['代號', '首日', '尾日', '預期日數', '原因'],
+      excluded.map((t) => [t.symbol, t.first, t.last, t.expected, t.reason]),
+    ) +
+    '</details>' +
+    '<p>名單來源為 jmccarrell/n100tickers 及 fja05680/sp500。價格來源見設定。缺少已退市公司的報價，可能產生倖存者偏差。各期移除日期按生效前最後一個交易日收市處理，並未核對所有公告時間。</p></section>'
+  );
+}
 function studyReport(r) {
   const study = r.study,
     f = study?.forward,
     e = r.execution;
   const rows = study
-    ? '<section><h2>V2.3　策略比較</h2><p>上方權益與下方交易紀錄採用 Relaxed Long。四組策略均只做多，ADR 最少 3%，20 日升幅最少 20%。RS 選取相對 SPY 的 20 及 50 日平均超額升幅為正、在當日有效股票中排名前半的股票。大市過濾只在 SPY 收市高於 EMA50 時開新倉。</p>' +
+    ? '<section><h2>V2.4　策略比較</h2><p>上方權益與下方交易紀錄採用 Relaxed Long。四組策略均只做多，ADR 最少 3%，20 日升幅最少 20%。RS 選取相對 SPY 的 20 及 50 日平均超額升幅為正、在當日有效股票中排名前半的股票。大市過濾只在 SPY 收市高於 EMA50 時開新倉。</p>' +
       table(
         ['策略', '交易', '累計回報', '最大回撤', '盈虧因子', 'Sharpe', '平均倉位', '次序未明'],
         study.scenarios.map((s) => [
@@ -151,9 +235,11 @@ export function report(r) {
   summary{font-size:17px;font-weight:600;cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}
   @media print{body{background:white;padding:8px}.scroll{max-height:none}section{break-inside:avoid}}
   </style>
-  <header><div><b>MARTIN LUK　 /　 PORTFOLIO　 2.3</b><h1>${r.study ? 'Relaxed Long 研究報告' : '組合回測報告'}</h1></div>
+  <header><div><b>MARTIN LUK　 /　 PORTFOLIO　 2.4</b><h1>${r.breadth ? '歷史股票池研究' : r.study ? 'Relaxed Long 研究報告' : '組合回測報告'}</h1></div>
   <div>${r.first}　—　${r.last}<br><small>${r.curve.length} 個交易日　·　${r.diagnostics.length} 隻股票　·　次日開市成交</small></div></header>
   ${r.warnings.length ? '<aside>' + r.warnings.map(esc).join('<br>') + '</aside>' : ''}
+  ${breadthReport(r)}
+  ${r.breadth ? '<section><h2>歷史成分樣本 · Relaxed Long</h2><p>以下權益曲線、滾動驗證、成交核查及交易清單只計歷史成分樣本。</p></section>' : ''}
   <div class="k">${[
     ['期末權益 USD', fmt(a.finalEquity)],
     ['淨回報', pct(a.returnPct)],
