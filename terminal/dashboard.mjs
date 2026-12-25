@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { Worker } from 'node:worker_threads';
+import { groupReview, restore28 } from './cohort28.mjs';
 import { watch } from './watch27.mjs';
 import { compareBook } from './compare27.mjs';
 import { createServer } from 'node:http';
@@ -69,7 +72,13 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
       ],
     ]),
   );
+  for (const path of ['validation-ui.js', 'validation.css'])
+    assets.set('/' + path, [
+      path.endsWith('js') ? 'text/javascript' : 'text/css',
+      readFileSync(new URL(path, import.meta.url)),
+    ]);
   assets.set('/study-ui.js', ['text/javascript', readFileSync(new URL('study-ui.js', import.meta.url))]);
+  let validating = false;
   let url,
     preparing = false;
   const server = createServer(async (req, res) => {
@@ -105,7 +114,8 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
         book,
         previous;
       if (input.action === 'create') {
-        if (input.mode === 'watch') {
+        if (input.mode === 'seed') book = await restore28(input.text, latest);
+        else if (input.mode === 'watch') {
           if (preparing) throw Error('已在下載，請等候。');
           preparing = true;
           try {
@@ -125,12 +135,37 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
         ({ book, rev } = store.get(id));
         if (input.action !== 'read') {
           if (input.rev !== rev) return send(409, { error: '其他視窗已更新，請重新載入。' });
+          if (input.action === 'validate') {
+            if (validating) return send(409, { error: '分析進行中，請稍後再試。' });
+            validating = true;
+            try {
+              const report = await new Promise((resolve, reject) => {
+                const w = new Worker(new URL('./job28.mjs', import.meta.url), {
+                  workerData: { book, train: input.train, test: input.test },
+                });
+                w.once('message', (r) => (r.error ? reject(Error(r.error)) : resolve(r.report)));
+                w.once('error', reject);
+                w.once('exit', () => reject(Error('研究程序已結束。')));
+              });
+              if (store.list().find((b) => b.id === id)?.rev !== rev)
+                return send(409, { error: '戶口已更新，請重新載入。' });
+              const dir = await mkdtemp(join(folder, 'validation28-'));
+              await writeFile(
+                join(dir, 'validation.json'),
+                JSON.stringify({ bookId: id, revision: rev, ...report }),
+              );
+              console.log('V2.8 研究紀錄', dir);
+              return send(200, report);
+            } finally {
+              validating = false;
+            }
+          }
           if (input.action === 'compare') return send(200, compareBook(book, input.split));
           previous = book;
           book = await change(book, input, latest, fetchData);
         }
       }
-      const result = review(book);
+      const result = groupReview(book);
       if (input.action !== 'read' && book !== previous) id = store.save(book, id, rev, result);
       const books = store.list();
       send(200, { ...result, id, books, rev: books.find((b) => b.id === id).rev, latest });
@@ -147,7 +182,7 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const { url } = await start();
-  console.log('Backtest V2.7 · ' + url + '\n保持視窗開啟，按 Ctrl+C 停止。');
+  console.log('Backtest V2.8 · ' + url + '\n保持視窗開啟，按 Ctrl+C 停止。');
   if (!process.argv.includes('--no-open'))
     spawn(opener(), [url], { stdio: 'ignore', shell: false }).on('error', () =>
       console.log('請用瀏覽器開啟上述網址。'),

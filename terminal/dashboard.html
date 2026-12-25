@@ -3,16 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Backtest 2.7 · 模擬交易</title>
+    <title>Backtest 2.8 · 模擬交易</title>
     <link rel="stylesheet" href="/dashboard.css" />
+    <link rel="stylesheet" href="/validation.css" />
   </head>
   <body>
     <header>
       <div class="wrap row">
-        <strong>Backtest <i>2.7</i></strong>
+        <strong>Backtest <i>2.8</i></strong>
         <nav aria-label="分頁">
           <button class="active">總覽</button><button>收市掃描</button><button>持倉風險</button
-          ><button>交易日誌</button><button>策略比較</button>
+          ><button>交易日誌</button><button>策略比較</button><button>逐段驗證</button>
         </nav>
         <div class="row" id="books">
           <select aria-label="切換戶口" id="account"></select
@@ -31,6 +32,7 @@
         <div id="actions" class="row"></div>
       </section>
       <div id="banner"></div>
+      <div id="group"></div>
       <div id="metrics"></div>
       <div id="page"></div>
       <footer id="warnings"></footer>
@@ -43,7 +45,8 @@
         </div>
         <label
           >運作方式<select name="mode" id="mode">
-            <option value="replay">歷史重播 · 本機 CSV / JSON</option>
+            <option value="seed">匯入 V2.8 A/B/C 起始檔</option>
+            <option value="replay" selected>歷史重播 · 本機 CSV / JSON</option>
             <option value="file">前向模擬 · 手動更新日線</option>
             <option value="yahoo">前向模擬 · Yahoo 日線</option>
             <option value="watch">前向模擬 · Yahoo 300 股</option>
@@ -51,8 +54,10 @@
           </select></label
         >
         <p id="hint"></p>
-        <label>戶口名稱<input name="name" maxlength="48" placeholder="例如 美股動量組合" /></label>
-        <label
+        <label data-mode="replay file yahoo watch demo"
+          >戶口名稱<input name="name" maxlength="48" placeholder="例如 美股動量組合"
+        /></label>
+        <label data-mode="replay file yahoo watch demo"
           >起始資金 USD<input
             name="capital"
             type="number"
@@ -63,7 +68,8 @@
         /></label>
         <label data-mode="replay file yahoo watch"
           >策略<select name="preset">
-            <option value="regime">市況分級</option>
+            <option value="trio">A/B/C 三戶同步模擬</option>
+            <option value="regime" selected>市況分級</option>
             <option value="leaders">回調 + RS</option>
             <option value="breakout">放量突破 + RS</option>
             <option value="dual">回調或突破 + RS</option>
@@ -74,7 +80,7 @@
             <option value="combined">市況 + 成交量 + 動態風險</option>
           </select></label
         >
-        <label data-mode="file replay"
+        <label data-mode="file replay seed"
           >日線檔案（包括 SPY）<input type="file" accept=".csv,.json" name="source" required
         /></label>
         <label data-mode="yahoo"
@@ -95,6 +101,7 @@
       </form>
     </dialog>
     <script src="/study-ui.js"></script>
+    <script src="/validation-ui.js"></script>
     <script src="/dashboard.js"></script>
   </body>
 </html>

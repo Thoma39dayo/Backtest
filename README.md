@@ -1,5 +1,9 @@
 # Martin Luk 策略回测与回归测试平台
 
+## V2.8 逐段驗證及三戶模擬
+
+使用 Node.js 24 執行 node terminal/dashboard.mjs，或開啟 Mac／Windows 選單選 9。支援 A/B/C 三戶共用日線、逐段樣本外測試、交易歸因、參數熱圖、滑點壓力測試及蒙地卡羅風險分析。詳見 [V2.8 使用指南](terminal/V28.md)。
+
 ## V2.7 觀察池及策略比較
 
 使用 Node.js 24，在專案根目錄執行 node terminal/dashboard.mjs，或開啟 Start-Mac.command / Start-Windows.cmd 選 9。支援 Yahoo 300 股掃描、相對強度排名、放量突破、市場寬度及五組策略樣本外比較。[使用說明及歷史測試](terminal/V27.md)

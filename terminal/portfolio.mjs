@@ -476,6 +476,12 @@ export function runPortfolio(series, options) {
       grossPct: round((100 * gross) / equity),
       positions: positions.size,
       ...(breadth ? { breadth } : {}),
+      ...(options.validation28 && spy
+        ? {
+            state: marketState(spy.slice[si].close, spy.scan.emaSlow[si], spy.scan.emaSlow[si - 10]),
+            spy: spy.slice[si].close,
+          }
+        : {}),
     });
   }
   const unresolved = events.filter((e) => e.resolution !== 'minute_resolved').length;
@@ -580,7 +586,7 @@ export function runPortfolio(series, options) {
   const sd = Math.sqrt(returns.reduce((s, x) => s + (x - mean) ** 2, 0) / (returns.length - 1));
   return {
     ...(paper ? { paper: paperAccount() } : {}),
-    engineVersion: variant || paper ? '2.7' : lab ? '2.5' : '2.4',
+    engineVersion: options.validation28 ? '2.8' : variant || paper ? '2.7' : lab ? '2.5' : '2.4',
     ...(variant ? { variant } : {}),
     ...(lab ? { rules: lab.rules } : {}),
     execution: {
