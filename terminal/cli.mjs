@@ -7,14 +7,18 @@ import { csvRows } from './data.mjs';
 import { parseArgs } from 'node:util';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { showReport } from './platform.mjs';
+import { lab } from './lab.mjs';
+import { labReport, exportRows } from './lab-report.mjs';
 import { addDays, getUsTradingDays } from '../server/modules/data-import/trading-calendar.ts';
 import { buildWindows, summarize, MAX_RESULTS } from '../server/modules/regression/regression-math.ts';
 import { checkDate, runPortfolio, defaults } from './portfolio.mjs';
 import { demo, download, normalize, readPrices, strategyConfig, symbolName } from './data.mjs';
 import { report } from './report.mjs';
 
-const usage = `Backtest 2.4 · Node 24 · 本機運行
+const usage = `Backtest 2.5 · Node 24 · 本機運行
+  node terminal/cli.mjs signals --input prices.json --industry backtest-local/industries25.csv --open
+  signals 可加 --quotes backtest-local/cache24/quotes --allow-incomplete --paths 5000 --seed 2501 --labels sectors.json
   node terminal/cli.mjs breadth --input prices.json --allow-incomplete --walk 504,126 --open
   node terminal/cli.mjs research --input prices.json --from 2018-01-01 --to 2024-12-31 --partial --walk 504,126 --open
   run --relaxed [--rs] [--market] [--strict]    run / research --minutes bars.csv --universe members.json
@@ -97,6 +101,49 @@ async function main() {
   const command = args.shift();
   if (!command || ['help', '--help', '-h'].includes(command)) {
     console.log(usage);
+    return;
+  }
+  if (command === 'signals') {
+    const switches = ['open', 'allow-incomplete'];
+    const opts = [
+      'input',
+      'from',
+      'to',
+      'capital',
+      'quotes',
+      'industry',
+      'labels',
+      'paths',
+      'seed',
+      'output',
+      ...switches,
+    ];
+    const { values: a } = parseArgs({
+      args,
+      options: Object.fromEntries(
+        opts.map((k) => [k, { type: switches.includes(k) ? 'boolean' : 'string' }]),
+      ),
+    });
+    const result = await lab(a, (title) => console.log('V2.5 · ' + title));
+    const dir = await newFolder(a.output, command);
+    const rows = exportRows(result);
+    for (const [file, items] of Object.entries(rows)) {
+      await save(dir, file + '.csv', csv(items.data, items.keys));
+    }
+    await save(dir, 'result.json', result);
+    await save(dir, 'index.html', labReport(result));
+    console.table(
+      rows.summary.data.map(({ basket, variant, count, returnPct, cagr, maxDrawdownPct, sharpe }) => ({
+        basket,
+        variant,
+        count,
+        returnPct,
+        cagr,
+        maxDrawdownPct,
+        sharpe,
+      })),
+    );
+    showReport(join(dir, 'index.html'), a.open);
     return;
   }
   const flags = ['allow-incomplete', 'partial', 'open', 'market', 'relative', 'rs', 'strict', 'relaxed'];
@@ -420,14 +467,7 @@ async function main() {
   console.log('SPY / QQQ (%)', r.benchmarks);
   if (r.split) console.table(r.split.map((p) => ({ from: p.first, to: p.last, ...p.summary })));
   if (r.walk) console.log('Walk-forward', r.walk.summary);
-  const path = join(dir, 'index.html');
-  console.log('Report:', path);
-  if (a.open) {
-    const open = process.platform === 'darwin' ? 'open' : 'xdg-open';
-    spawn(open, [path], { stdio: 'ignore' }).on('error', () =>
-      console.warn('Open the HTML file manually'),
-    );
-  }
+  showReport(join(dir, 'index.html'), a.open);
 }
 main().catch((e) => {
   console.error('Backtest:', e.message);

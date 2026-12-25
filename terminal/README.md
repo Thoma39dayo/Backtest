@@ -1,6 +1,56 @@
-# Backtest V2.4 · 歷史股票池研究
+# Backtest V2.5 · 比較入場條件與組合風險
 
-## Mac 快速開始
+## Mac 和 Windows 快速開始
+
+需要 Git、Node.js 24 和 Python 3（下載行業檔用）。已有行業 CSV 就可以單用 Node。以下指令可貼入 Mac Terminal 或 Windows PowerShell，會建立新的 Backtest-V25 目錄，保留舊版及行情。若從 GitHub 下載分支 ZIP，先解壓後在專案根目錄執行最後一行。
+
+```sh
+git clone --depth 1 --branch feat/v2.5-signals https://github.com/Thoma39dayo/Backtest.git Backtest-V25
+cd Backtest-V25
+node terminal/start.mjs
+```
+
+下次可在 Mac 雙擊 Start-Mac.command，Windows 雙擊 Start-Windows.cmd，或直接重用最後一行指令。選項 1 至 7 保留舊版功能與策略。
+
+1. 選 **8**。拖入含股票、SPY 及可選 QQQ 的本機日線檔，例如之前的七年 prices.json。也可以貼上完整路徑。請提供期前 51 個交易日的 SPY 資料，個股預熱不足會延至有足夠歷史才可交易。
+2. 行業資料按 Enter。第一次缺檔時選 y，會用 Python 3 下載 Dartmouth 網站的公開 ZIP（約 1 MB），解壓到 backtest-local/industries25.csv，不會上傳你的持倉或行情。檔案存在會重用。也可以自行下載下方連結中的 CSV 版，解壓後輸入檔案路徑。
+3. 只跑本機股票池選 n。加入歷史及合併股票池就選 y，填入舊版 Backtest-V24 下的 backtest-local/cache24/quotes 完整路徑。若確認接受資料偏差及整股排除，缺價提示選 y。沒有報價目錄時，可按下方 V2.4 方法準備，或先跑本機組。
+4. 使用七年日線檔就接受 2018–2024 預設日期。若是 2025 年檔案，只選本機股票池，改填 2025-01-01 和 2025-12-31。每次建立獨立結果資料夾，完成後嘗試開啟 index.html。若沒有自動開啟，可按畫面上的 Report 路徑手動開啟。
+
+### 直接使用 CLI
+
+在專案根目錄先取得行業檔。Mac 使用 `python3 terminal/industries25.py`，Windows 使用 `py -3 terminal/industries25.py`。可用 `--zip 路徑` 解壓已有本機 ZIP，或用 `--output 路徑` 指定另一個輸出檔。請保留之前版本，數據商可能修訂歷史資料。
+
+```sh
+node terminal/cli.mjs signals --input "prices.json" --from 2018-01-01 --to 2024-12-31 --open
+node terminal/cli.mjs signals --input "prices.json" --quotes "../Backtest-V24/backtest-local/cache24/quotes" --allow-incomplete --open
+```
+
+支援 --capital、--output、--paths（預設 5000）、--seed（預設 2501）、--industry（解壓後的 CSV）及 --labels（日期化行業分類 JSON）。只跑整段連續模擬，沒有用全期結果自動選取參數。可用 --from 和 --to 分開研究不同時間段，至少需要 20 個交易日。V2.4 歷史名單只適用於 2018–2024，其他日期可使用本機股票池。選項 6 和 7 的前進驗證仍屬原版策略。
+
+### 規則與數據
+
+每組固定本金、次日開市撮合、最多五個倉位及原有止損。對 Relaxed Long、下列四項各自單獨套用、成交量加板塊、四項並用各跑一次，另對七組全部加入壓力情境，合共 14 個結果。
+
+- 相對成交量取訊號日總成交量除以前 20 日平均，不含訊號日。最低 1.2 倍，分母為零不通過。拆股前後須注意成交量口徑。
+- 板塊採用 [Kenneth French 的 12 Industry Portfolios](https://mba.tuck.dartmouth.edu/pages/Faculty/ken.french/Data_Library/det_12_ind_port.html) 的 [每日 CSV](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/12_Industry_Portfolios_daily_CSV.zip)，只讀市值加權日回報。用訊號前 50 個交易日，計算股票與每個行業各自扣除 SPY 後的日回報相關係數，取最高的正相關行業為代理。行業截至訊號日的 20 日複合回報必須高於 SPY。配對屬估算，股票可能亦屬行業組合成分，不能視為獨立訊號。
+- 如果有正式分類，可以用 --labels sectors.json 代替相關性配對。例如 `{"XYZ":[{"from":"2018-01-02","to":"2024-12-31","knownFrom":"2017-12-31","sector":"Manuf"}]}`。每段需按日期順序和在生效前或當日已知。代碼為 NoDur、Durbl、Manuf、Enrgy、Chems、BusEq、Telcm、Utils、Shops、Hlth、Money、Other。沒有對應有效期的訊號不會通過板塊篩選。
+- 波動調倉取截至訊號日最近 20 個每日收市回報的樣本標準差。高於 3% 時，單筆原風險預算乘以 3% 除以該標準差，其他情況不變。只縮小新倉，單筆風險預算最多 0.5%，跳空或交易成本可令實際損失更大。
+- 市況按 SPY 訊號日收市相對 EMA50 及 EMA50 與 10 日前比較。兩者都向上用原風險，兩者都向下暫停新增倉位，其餘用一半風險。既有持倉仍按原有規則出場。與波動調倉並用時，兩個倍數相乘。
+- 壓力情境用單邊滑點 0.10%、全價差 0.05%、每次佣金 USD 1，並假設同日減倉及保本止損先後不確定時先減倉再止損。這個模式只用日線。若要核實指定日的成交先後，可用選項 6 的分鐘線覆核。
+- Monte Carlo 用每日權益回報（包括空倉日）循環區塊重抽，每段 20 日，每條模擬與原期間相同長度。每組以同一種子重啟，等長情境使用相同日期索引。回報及回撤列出第 5、50 和 95 百分位，另計期末虧損及最大回撤達 20% 的路徑佔比。連跌日指收市權益連續下降的最長天數，持平會中斷。這些數字受樣本、區塊長度、股票池及成交假設影響，不能當作真實機率。
+
+### 結果檔
+
+- index.html 可離線切換股票池。summary.csv、annual.csv 及 monte_carlo.csv 匯出比較。equity.csv 包含每個情境的每日權益。
+- signals.csv 包含 rvol、sector、rho、sectorExcess（百分點）、sigmaPct、state、riskScale（相對風險預算）及第一個拒絕原因。若按日期表配對，rho 留空。trades.csv 包括逐筆交易。result.json 保留每組完整成交、訊號、權益、輸入校驗值和設定。
+- 使用歷史股票池時另存 coverage.csv。舊版固定股票池與合併組有事後選股偏差。歷史資料仍有缺價、退市偏差、公告時間及行業估算限制。比較多項規則後再選贏家會高估成效，應保留新資料作獨立驗證。
+
+---
+
+## V2.4 相容模式 · 歷史股票池研究
+
+### 另行取得 V2.4 或重用舊資料夾
 
 原本 V2.3 功能仍可單靠 Node.js 24 使用。新選項 7 可以讀本機 CSV，亦可先用 Python 3.11 或以上的獨立環境準備歷史行情。以下指令建立新目錄，不會修改 V2.3。首次下載四個 Parquet 檔約 514 MB，連同 CSV、Python 套件及暫存建議預留 1 GB。資料只供本機研究，請先查看下方數據來源及適用條款。
 
@@ -116,6 +166,7 @@ symbol,date,time,open,high,low,close
 | 5 | 重用選項 2 或 4 已保存嘅行情，之後可以離線跑。 |
 | 6 | V2.3 研究比較與滾動前進驗證。 |
 | 7 | 歷史股票池比較。 |
+| 8 | V2.5 入場規則及模擬比較。 |
 | 0 | 離開。 |
 
 每次執行會建立獨立嘅 `backtest-local/` 子資料夾。手動打開 `index.html` 可重看報告。另有 `result.json`（包括設定、交易分段成交、每日權益、輸入校驗和）、`signals.csv`、`trades.csv`、`equity.csv`。嘗試保持原有行情來源一致，避免將同一股票唔同復權口徑混合。此目錄已由 Git 忽略。自行放入專案其他位置嘅匯出檔未必受保護。

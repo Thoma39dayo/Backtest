@@ -1,3 +1,4 @@
+import { features, decide } from './features.mjs';
 import { replay } from './execution.mjs';
 import { intervals, strength } from './selection.mjs';
 import { createHash } from 'node:crypto';
@@ -54,6 +55,7 @@ export function runPortfolio(series, options) {
     to,
     capital = 100000,
     slots = 5,
+    lab,
     market = false,
     relative = false,
     rs = false,
@@ -64,6 +66,8 @@ export function runPortfolio(series, options) {
     synthetic = false,
   } = options;
   const params = { ...defaults, ...options.strategy };
+  if (lab && (params.allowShort || !lab.returns || params.emaSlow !== 50))
+    throw Error('Lab requires long-only, EMA50 and industry returns');
   if (rs && (params.allowShort || relative))
     throw Error('Use --rs with a long-only strategy and without --relative');
   const events = [],
@@ -176,7 +180,7 @@ export function runPortfolio(series, options) {
       last: slice.at(-1)?.tradeDate,
     };
     if (benchmark) bench[symbol] = new Map(slice.map((b) => [b.tradeDate, b.close]));
-    if (benchmark && !(symbol === 'SPY' && (market || relative || rs))) continue;
+    if (benchmark && !(symbol === 'SPY' && (market || relative || rs || lab))) continue;
     const missing = active.find((d) => !idx.has(d) && (!partial || member || d >= slice[0]?.tradeDate));
     if (missing) throw Error(symbol + ' missing session ' + missing + '; repair the input data');
     if (!slice.length) throw Error(symbol + ' has no prices');
@@ -223,7 +227,7 @@ export function runPortfolio(series, options) {
     });
   }
   if (!diagnostics.length) throw Error('No active members');
-  if ((market || relative || rs) && !scans.has('SPY'))
+  if ((market || relative || rs || lab) && !scans.has('SPY'))
     throw Error('SPY required for --market, --relative or --rs');
   const benchmarks = {};
   for (const s of ['SPY', 'QQQ']) {
@@ -330,7 +334,8 @@ export function runPortfolio(series, options) {
       const unit =
         Math.max(bar.open, price) +
         limit * (Math.abs(price - bar.open) + (price * costs.commissionPct) / 100);
-      const qty = Math.min((equity * params.riskPerTrade) / 100 / terms.riskPerUnit, room / unit);
+      const risk = params.riskPerTrade * (order.riskScale ?? 1);
+      const qty = Math.min((equity * risk) / 100 / terms.riskPerUnit, room / unit);
       if (!(qty * price > 1e-6)) {
         reject('exposure');
         continue;
@@ -390,7 +395,13 @@ export function runPortfolio(series, options) {
       if (!x.signal) continue;
       d.signal++;
       const rank = ranks?.get(d.symbol);
+      const fixed = lab?.labels
+        ? (lab.labels[d.symbol]?.find((m) => m.from <= date && date <= m.to)?.sector ?? null)
+        : undefined;
+      const factors = lab ? features(src, i, spy, si, lab.returns, fixed) : null;
+      const decision = lab ? decide(factors, lab.rules) : null;
       const order = {
+        ...(lab ? { ...factors, riskScale: decision.riskScale } : {}),
         date,
         symbol: d.symbol,
         ...x.signal,
@@ -406,6 +417,9 @@ export function runPortfolio(series, options) {
       if (positions.has(d.symbol)) {
         order.status = 'held';
         d.held++;
+      } else if (decision?.reject) {
+        order.status = decision.reject;
+        d.filtered++;
       } else if (market && regime !== side(order.direction)) {
         order.status = 'market';
         d.filtered++;
@@ -450,7 +464,8 @@ export function runPortfolio(series, options) {
   const mean = returns.reduce((s, x) => s + x, 0) / returns.length;
   const sd = Math.sqrt(returns.reduce((s, x) => s + (x - mean) ** 2, 0) / (returns.length - 1));
   return {
-    engineVersion: '2.4',
+    engineVersion: lab ? '2.5' : '2.4',
+    ...(lab ? { rules: lab.rules } : {}),
     execution: {
       strict,
       rs,

@@ -1,5 +1,9 @@
 # Martin Luk 策略回测与回归测试平台
 
+## V2.5 本機策略研究
+
+使用 Node.js 24 執行 `node terminal/start.mjs` 選 8，或使用 Start-Windows.cmd / Start-Mac.command。比較相對成交量、板塊強度、動態倉位與市況分級，並用相同樣本做風險模擬和成交壓力測試。詳見 [V2.5 使用指南](terminal/README.md)。原有 V2.4 及更早版本功能保留。
+
 ## V2.4 本機組合回測
 
 選項 7 比較原有股票池、2018–2024 歷史成分樣本及合併組。先按 [V2.4 指南](terminal/README.md) 準備本機 CSV 或下載歷史行情。報告包含資料缺漏及壓力測試。
