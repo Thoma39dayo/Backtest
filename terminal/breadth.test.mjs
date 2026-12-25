@@ -142,3 +142,13 @@ test('breadth CLI reports partial panels and exports independently reconcilable 
   assert.match(read('expanded-execution.csv'), /resolution/);
   assert.match(read('breadth.csv'), /歷史成分樣本/);
 });
+test('V2.7 later invalid quotes do not remove a valid training constituent', async (t) => {
+  const dir = temp(t);
+  writeFileSync(
+    join(dir, 'AAPL.csv'),
+    [header, ...dates.map(quote), '2018-03-01,100,101,102,100,9,100'].join('\n'),
+  );
+  const result = await panel(dir, { AAPL: [span] }, first, last, false, true);
+  assert.equal(result.coverage.pct, 100);
+  assert.equal(result.series.AAPL.at(-1).tradeDate, last);
+});

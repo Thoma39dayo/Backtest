@@ -1,3 +1,4 @@
+import { participation, setup, variants } from './strategies27.mjs';
 import { features, decide, marketState } from './features.mjs';
 import { replay } from './execution.mjs';
 import { intervals, strength } from './selection.mjs';
@@ -65,13 +66,22 @@ export function runPortfolio(series, options) {
     universe = {},
     synthetic = false,
     paper = false,
+    variant,
   } = options;
+  if (
+    variant !== undefined &&
+    (!Object.hasOwn(variants, variant) || !lab?.rules?.regime || rs || relative || market)
+  )
+    throw Error('Invalid V2.7 strategy');
+  const useRank = rs || !!(variant && variant !== 'control');
   const params = { ...defaults, ...options.strategy };
   if (paper && (!lab || Object.keys(universe).length || rs || market || relative))
     throw Error('Paper mode requires fixed long-only lab settings');
   if (
     lab &&
-    (params.allowShort || (!lab.returns && (!paper || lab.rules.sector)) || params.emaSlow !== 50)
+    (params.allowShort ||
+      (!lab.returns && ((!paper && !variant) || lab.rules.sector)) ||
+      params.emaSlow !== 50)
   )
     throw Error('Lab requires long-only, EMA50 and industry returns');
   if (rs && (params.allowShort || relative))
@@ -303,6 +313,7 @@ export function runPortfolio(series, options) {
     });
   }
 
+  let latestRanks;
   for (const date of sessions) {
     // Prior close orders precede entries. Intraday proceeds cannot finance opening fills.
     for (const p of positions.values()) {
@@ -392,7 +403,10 @@ export function runPortfolio(series, options) {
     }
     const spy = scans.get('SPY'),
       si = spy?.idx.get(date);
-    const ranks = rs ? strength(scans, diagnostics, date, spy, si, warmup) : null;
+    const ranks =
+      useRank || (paper && date === last) ? strength(scans, diagnostics, date, spy, si, warmup) : null;
+    if (paper && date === last) latestRanks = ranks;
+    const breadth = paper || variant ? participation(scans, diagnostics, date, warmup) : null;
     const spyReturn = relative ? (spy.slice[si].close / spy.slice[si - 20].close - 1) * 100 : 0;
     const regime = market ? Math.sign(spy.slice[si].close - spy.scan.emaSlow[si]) : 0;
     for (const d of diagnostics) {
@@ -403,9 +417,10 @@ export function runPortfolio(series, options) {
       if (!x) continue;
       d.ready++;
       for (const k of ['adr', 'momentum', 'trend']) if (x.stages[k]) d[k]++;
-      if (!x.signal) continue;
+      const candidate = setup(src, i, x, params, variant);
+      if (!candidate.signal) continue;
       d.signal++;
-      const rank = ranks?.get(d.symbol);
+      const rank = useRank ? ranks?.get(d.symbol) : null;
       const fixed = lab?.labels
         ? (lab.labels[d.symbol]?.find((m) => m.from <= date && date <= m.to)?.sector ?? null)
         : undefined;
@@ -415,13 +430,16 @@ export function runPortfolio(series, options) {
         ...(lab ? { ...factors, riskScale: decision.riskScale } : {}),
         date,
         symbol: d.symbol,
-        ...x.signal,
+        ...candidate.signal,
+        ...(variant
+          ? { setup: candidate.kind, priorHigh: candidate.high, breadthPct: breadth.pct }
+          : {}),
         adr: x.adr,
         gain1m: x.gain1m,
         ...(rank
           ? { rsRank: rank.rank, rsSize: rank.size, excess20: rank.excess20, excess50: rank.excess50 }
           : {}),
-        score: rank?.score ?? side(x.signal.direction) * (x.gain1m - spyReturn),
+        score: rank?.score ?? side(candidate.signal.direction) * (x.gain1m - spyReturn),
         status: 'pending',
       };
       signals.push(order);
@@ -433,6 +451,9 @@ export function runPortfolio(series, options) {
         d.filtered++;
       } else if (market && regime !== side(order.direction)) {
         order.status = 'market';
+        d.filtered++;
+      } else if (variant === 'breadth' && !(breadth.pct >= 50)) {
+        order.status = 'breadth';
         d.filtered++;
       } else if (rank && (rank.score <= 0 || rank.rank > Math.ceil(rank.size / 2))) {
         order.status = 'rs';
@@ -454,6 +475,7 @@ export function runPortfolio(series, options) {
       drawdown: round(dd),
       grossPct: round((100 * gross) / equity),
       positions: positions.size,
+      ...(breadth ? { breadth } : {}),
     });
   }
   const unresolved = events.filter((e) => e.resolution !== 'minute_resolved').length;
@@ -489,22 +511,30 @@ export function runPortfolio(series, options) {
           j = s.idx.get(last);
         const x = j >= warmup ? s.scan.inspect(j) : null,
           order = todays.get(symbol);
+        const rank = latestRanks?.get(symbol);
         const status =
           order?.status ??
           (positions.has(symbol)
             ? 'held'
             : !x
               ? 'warmup'
-              : !x.stages.adr
-                ? 'adr'
-                : !x.stages.momentum
-                  ? 'momentum'
-                  : !x.stages.trend
-                    ? 'trend'
-                    : 'pullback');
+              : variant === 'breakout'
+                ? setup(s, j, x, params, variant).status
+                : !x.stages.adr
+                  ? 'adr'
+                  : !x.stages.momentum
+                    ? 'momentum'
+                    : !x.stages.trend
+                      ? 'trend'
+                      : 'pullback');
         return {
           symbol,
           close: s.slice[j]?.close,
+          rsRank: rank?.rank,
+          rsScore: rank?.score,
+          excess20: rank?.excess20,
+          excess50: rank?.excess50,
+          setup: order?.setup,
           adr: x?.adr,
           gain1m: x?.gain1m,
           status,
@@ -516,12 +546,14 @@ export function runPortfolio(series, options) {
       .sort(
         (a, b) =>
           (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
+          (useRank ? (a.rsRank ?? Infinity) - (b.rsRank ?? Infinity) : 0) ||
           (b.gain1m ?? -Infinity) - (a.gain1m ?? -Infinity) ||
           a.symbol.localeCompare(b.symbol, 'en'),
       );
     return {
       holdings,
       scanner,
+      breadth: curve.at(-1).breadth,
       pending,
       regime: marketState(spy.slice[i].close, spy.scan.emaSlow[i], spy.scan.emaSlow[i - 10]),
       cash: round(equity - gross),
@@ -548,7 +580,8 @@ export function runPortfolio(series, options) {
   const sd = Math.sqrt(returns.reduce((s, x) => s + (x - mean) ** 2, 0) / (returns.length - 1));
   return {
     ...(paper ? { paper: paperAccount() } : {}),
-    engineVersion: paper ? '2.6' : lab ? '2.5' : '2.4',
+    engineVersion: variant || paper ? '2.7' : lab ? '2.5' : '2.4',
+    ...(variant ? { variant } : {}),
     ...(lab ? { rules: lab.rules } : {}),
     execution: {
       strict,

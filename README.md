@@ -1,5 +1,9 @@
 # Martin Luk 策略回测与回归测试平台
 
+## V2.7 觀察池及策略比較
+
+使用 Node.js 24，在專案根目錄執行 node terminal/dashboard.mjs，或開啟 Start-Mac.command / Start-Windows.cmd 選 9。支援 Yahoo 300 股掃描、相對強度排名、放量突破、市場寬度及五組策略樣本外比較。[使用說明及歷史測試](terminal/V27.md)
+
 ## V2.6 本機模擬交易
 
 用 Node.js 24 在專案根目錄執行 `node terminal/dashboard.mjs`，或開啟 Start-Windows.cmd / Start-Mac.command 選 9。提供收市掃描、候選排名、逐日重播、前向模擬、風險監察和交易日誌。只在本機記錄模擬成交。詳見 [V2.6 使用指南](terminal/PAPER.md)。

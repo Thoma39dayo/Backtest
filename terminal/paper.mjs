@@ -1,3 +1,4 @@
+import { variants } from './strategies27.mjs';
 import { checkDate, runPortfolio } from './portfolio.mjs';
 import { relaxed } from './research.mjs';
 import { demo, decode, download, symbolName } from './data.mjs';
@@ -39,8 +40,11 @@ function validate(data, symbols, limit) {
   const { series } = data;
   if (!series.SPY || !symbols.some((s) => !['SPY', 'QQQ'].includes(s)))
     throw Error('請提供 SPY 及至少一隻可交易股票。');
-  if (symbols.length > 100 || Object.keys(series).sort().join() !== symbols.join())
-    throw Error('股票池須保持一致，上限 100 個代號。');
+  if (
+    symbols.filter((s) => s !== 'SPY' && s !== 'QQQ').length > 500 ||
+    Object.keys(series).sort().join() !== symbols.join()
+  )
+    throw Error('股票池須保持一致，上限 500 隻股票（另加 SPY 及 QQQ）。');
   for (const s of symbols) {
     if (series[s].at(-1)?.tradeDate !== limit)
       throw Error(s + ' 缺少 ' + limit + ' 收市資料，或尾日不一致。');
@@ -59,10 +63,13 @@ export async function createBook(input, latest = completed(), fetchData = downlo
     String(input.name || '').trim() || (mode === 'demo' ? '離線示範' : replay ? '歷史重播' : '前向模擬');
   if (name.length > 48) throw Error('戶口名稱太長');
   const preset = mode === 'demo' ? 'regime' : (input.preset ?? 'regime');
-  if (!['base', 'regime', 'volume', 'dynamic', 'combined'].includes(preset))
+  if (
+    !Object.hasOwn(variants, preset) &&
+    !['base', 'regime', 'volume', 'dynamic', 'combined'].includes(preset)
+  )
     throw Error('Unknown preset');
   const rules = {
-    regime: ['regime', 'combined'].includes(preset),
+    regime: Object.hasOwn(variants, preset) || ['regime', 'combined'].includes(preset),
     volume: ['volume', 'combined'].includes(preset),
     dynamic: ['dynamic', 'combined'].includes(preset),
   };
@@ -76,7 +83,8 @@ export async function createBook(input, latest = completed(), fetchData = downlo
         'SPY',
       ]),
     ].sort();
-    if (symbols.length > 100) throw Error('最多 100 個代號');
+    if (symbols.filter((s) => s !== 'SPY' && s !== 'QQQ').length > 500)
+      throw Error('最多 500 隻股票（另加 SPY 及 QQQ）');
     data = await fetchData(symbols, latest, latest, 70);
   } else {
     data = mode === 'demo' ? demoData() : file(input);
@@ -117,10 +125,17 @@ export function review(book) {
     partial: book.replay,
     synthetic: mode === 'demo',
     strategy: relaxed,
-    strategyVersion: 'Relaxed Long',
+    strategyVersion: Object.hasOwn(variants, book.preset) ? variants[book.preset] : 'Relaxed Long',
+    variant: Object.hasOwn(variants, book.preset) ? book.preset : undefined,
     lab: { rules },
   });
   const { curve, signals, trades, paper, summary, warnings, accounting, params, benchmarks } = r;
+  if (book.watch)
+    warnings.push(
+      '固定觀察名單取自 2024 年底，初次下載略過 ' +
+        book.watch.excluded.length +
+        ' 隻缺價股票，詳見匯出 JSON。',
+    );
   if (Object.values(book.metadata).some((x) => x.endsWith(' / raw')))
     warnings.push('有日線未復權，拆股及派息可能影響結果。');
   return {
@@ -154,6 +169,7 @@ export function review(book) {
     end: book.limit,
     replay: book.replay,
     metadata: book.metadata,
+    watch: book.watch,
   };
 }
 

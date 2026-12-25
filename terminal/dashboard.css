@@ -383,3 +383,53 @@ textarea {
     font-size: 11px;
   }
 }
+.study-stats {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+  border-block: 1px solid var(--rule);
+  padding: 13px 0;
+}
+.study-stats b {
+  display: block;
+  font: 600 20px var(--mono);
+}
+.study-head .highlight {
+  background: #f2f0fd;
+}
+.study-head td button {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  padding: 0;
+  text-align: left;
+}
+.study-plot {
+  overflow-x: auto;
+}
+.study-plot svg {
+  width: 100%;
+  height: auto;
+  min-width: 620px;
+}
+#day27 {
+  accent-color: var(--accent);
+  width: min(340px, 100%);
+}
+summary {
+  cursor: pointer;
+}
+@media (max-width: 760px) {
+  .study-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  nav {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  nav button {
+    font-size: 13px;
+    padding: 4px;
+  }
+}

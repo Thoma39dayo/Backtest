@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getUsTradingDays } from '../server/modules/data-import/trading-calendar.ts';
-import { decode, symbolName } from './data.mjs';
+import { decode, symbolName, csvRows, normalize } from './data.mjs';
 import { checkDate, runPortfolio, round, checksum } from './portfolio.mjs';
 import { intervals } from './selection.mjs';
 
@@ -10,7 +10,7 @@ export const snapshot = async () =>
   JSON.parse(await readFile(new URL('./members-2018-24.json', import.meta.url), 'utf8'));
 
 // Validate a complete ticker before including any of its intervals. Never bridge a gap.
-export async function panel(folder, roster, from, to, allowIncomplete = false) {
+export async function panel(folder, roster, from, to, allowIncomplete = false, datedCsv = false) {
   const sessions = getUsTradingDays(from, to, 20001);
   const audit = [],
     series = {},
@@ -45,7 +45,14 @@ export async function panel(folder, roster, from, to, allowIncomplete = false) {
       continue;
     }
     try {
-      const data = decode(text, file);
+      // Wide study CSVs have an explicit date column. Never let invalid OHLCV
+      // after this window decide which constituents are eligible for training.
+      const data = datedCsv
+        ? normalize(
+            csvRows(text).filter((row) => checkDate(row.date) <= last),
+            symbol,
+          )
+        : decode(text, file);
       if (Object.keys(data.series).length !== 1 || !data.series[symbol]) throw Error('ticker_mismatch');
       if (data.metadata[symbol].endsWith(' / raw')) throw Error('unadjusted');
       const bars = data.series[symbol].filter((b) => b.tradeDate <= last);

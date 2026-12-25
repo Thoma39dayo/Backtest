@@ -2,7 +2,7 @@
 const $ = (id) => document.getElementById(id);
 const preview = window.paperPreview;
 let r,
-  tab = 0,
+  tab = preview?.length === 1 ? 1 : 0,
   busy = false,
   auto = false,
   draft = '',
@@ -27,7 +27,12 @@ const esc = (x) =>
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
+let study = null;
 const presets = {
+  leaders: '回調 + RS',
+  breakout: '放量突破 + RS',
+  dual: '回調或突破 + RS',
+  breadth: '雙策略 + RS + 寬度',
   base: 'Relaxed Long',
   regime: '市況分級',
   volume: '相對成交量',
@@ -35,6 +40,10 @@ const presets = {
   combined: '市況 + 量能 + 動態風險',
 };
 const stages = {
+  rs: '相對強度不足',
+  breadth: '寬度不足',
+  channel: '未突破前高',
+  below: '低於或等於 EMA50',
   adr: '波幅不足',
   momentum: '動量不足',
   trend: '趨勢未符',
@@ -154,21 +163,31 @@ function scan(short) {
   const list = short ? all.slice(0, 5) : all;
   return card(
     short ? '收市掃描 · 首五位' : '收市掃描 · ' + all.length + ' 隻股票',
-    '<p>待開市訊號優先，按 20 日升幅排名。其餘列出首個未通過條件。ADR ≥ 3%，20 日升幅 ≥ 20%。</p>' +
+    '<p>待開市訊號優先。RS 按 20 及 50 日相對 SPY 的超額回報平均值排名，單位為百分點。' +
+      (['breakout', 'dual', 'breadth', 'leaders'].includes(r.preset)
+        ? '只接納 RS 正數且排名前半的股票。'
+        : '入市次序按 20 日升幅排列。') +
+      (['dual', 'breadth'].includes(r.preset) ? '未觸發時顯示回調條件。' : '') +
+      '</p>' +
       table(
-        '代號 排名 收市價 ADR 20日升幅 狀態 參考止蝕 風險倍數',
+        '代號 次序 RS排名 RS分數 收市價 ADR 20日升幅 類型 狀態 參考止蝕 風險倍數',
         list.map((x) => [
           '<b>' + esc(x.symbol) + '</b>',
           x.rank ? '#' + x.rank : '—',
+          x.rsRank ?? '—',
+          signed(x.rsScore),
           fmt(x.close),
           pct(x.adr),
           signed(x.gain1m, true),
+          x.setup === 'breakout' ? '突破' : x.setup || x.rank ? '回調' : '—',
           x.rank ? '<b class="accent">待開市</b>' : reason(x.status),
           fmt(x.stop),
           x.scale == null ? '—' : fmt(x.scale) + '×',
         ]),
       ),
-    short ? button(1, '查看全部 →') : '<small>下個交易日 ' + r.next + '</small>',
+    short
+      ? button(1, '查看全部 →')
+      : '<div class="row"><input id="lookup" type="search" aria-label="代號搜尋" placeholder="搜尋代號" size="11"><select id="sortScan" aria-label="排列股票"><option value="normal">訊號優先</option><option value="rank">RS 排名</option><option value="pending">只看待入市</option></select><small id="matches"></small></div>',
   );
 }
 function risk() {
@@ -413,6 +432,7 @@ function render() {
           '> 此頁每 15 分鐘檢查</label>' +
           button('refresh', '更新日線');
   if (preview) {
+    $('actions').hidden = preview.length === 1;
     $('seek').oninput = (e) => {
       index = +e.target.value;
       r = preview[index];
@@ -437,6 +457,7 @@ function view() {
     ? { bull: '正常風險', range: '風險減半', bear: '暫停新倉' }[p.regime]
     : '不按市況調倉';
   $('banner').innerHTML =
+    (preview?.length === 1 ? '<b>單日快照 · 只供模擬</b>　' : '') +
     (r.mode === 'demo' ? '<b>Synthetic Data — For Functional Testing Only</b>　' : '') +
     (!r.replay && r.latest > r.last ? '<b>日線待更新至 ' + r.latest + '</b>　' : '') +
     '<b>SPY ' +
@@ -445,7 +466,13 @@ function view() {
     scale +
     '　｜　' +
     p.scanner.length +
-    ' 隻股票　·　' +
+    ' 隻股票　·　高於 EMA50 ' +
+    p.breadth.above +
+    '/' +
+    p.breadth.ready +
+    '（' +
+    pct(p.breadth.pct) +
+    '）　·　' +
     p.pending.length +
     ' 個待入市訊號　·　' +
     p.holdings.filter((h) => h.exitPending).length +
@@ -463,9 +490,51 @@ function view() {
     .map(([k, v]) => '<div><span class="label">' + k + '</span><b>' + v + '</b></div>')
     .join('');
   document.querySelectorAll('nav button').forEach((b, i) => b.classList.toggle('active', i === tab));
-  $('page').innerHTML = [overview, () => scan(false), positions, journal][tab]();
+  $('page').innerHTML = [
+    overview,
+    () => scan(false),
+    positions,
+    journal,
+    () =>
+      card(
+        '樣本外策略比較',
+        '<p>只使用截至 ' +
+          r.last +
+          ' 的日線。預設按交易日先後以 70% 訓練、30% 測試，兩期各需至少 20 個交易日。此研究會在每段尾日平倉，不會改動模擬戶口。</p><div class="row"><label>測試開始日（可留空） <input type="date" id="split" max="' +
+          r.last +
+          '"></label>' +
+          button('compare', '比較 5 組策略') +
+          '</div>',
+      ) + '<div id="study"></div>',
+  ][tab]();
+  if (tab === 4 && study) showStudy($('study'), study);
+
   $('warnings').textContent = r.warnings.join(' ') + ' 每邊滑點 0.05%，佣金為零，容許碎股。僅供研究。';
   draw();
+  if ($('lookup')) {
+    const rows = [...$('page').querySelectorAll('tbody tr')];
+    const apply = () => {
+      const mode = $('sortScan').value,
+        query = $('lookup').value.trim().toUpperCase();
+      const indices = r.paper.scanner.map((_, i) => i);
+      if (mode === 'rank')
+        indices.sort(
+          (a, b) => (r.paper.scanner[a].rsRank ?? Infinity) - (r.paper.scanner[b].rsRank ?? Infinity),
+        );
+      let n = 0;
+      for (const i of indices) {
+        const item = r.paper.scanner[i],
+          el = rows[i];
+        el.hidden = !item.symbol.includes(query) || (mode === 'pending' && !item.rank);
+        if (!el.hidden) n++;
+        el.parentNode.append(el);
+      }
+      $('matches').textContent = n + ' / ' + rows.length;
+    };
+    $('lookup').oninput = apply;
+    $('sortScan').onchange = apply;
+    apply();
+  }
   if ($('note')) $('note').oninput = (e) => (draft = e.target.value);
   if ($('filter'))
     $('filter').onchange = (e) => {
@@ -475,7 +544,7 @@ function view() {
 }
 async function fileData(f) {
   if (!f?.size) throw Error('請先選擇日線檔案。');
-  if (f.size > 32 * 1024 * 1024) throw Error('檔案超過 32 MiB。');
+  if (f.size > 96 * 1024 * 1024) throw Error('檔案超過 96 MiB。');
   return { filename: f.name, text: await f.text() };
 }
 async function request(action, data = {}) {
@@ -494,6 +563,13 @@ async function request(action, data = {}) {
     });
     const result = await response.json();
     if (!response.ok) throw Error(result.error);
+    if (action === 'compare') {
+      study = result;
+      msg.textContent = '';
+      if (tab === 4) showStudy($('study'), study);
+      return;
+    }
+    study = null;
     if (result.id !== r?.id) {
       draft = '';
       auto = false;
@@ -531,7 +607,7 @@ function exportData(type) {
   );
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'Backtest-2.6-' + r.last + '.' + type;
+  a.download = 'Backtest-2.7-' + r.last + '.' + type;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
@@ -569,6 +645,7 @@ document.onclick = async (e) => {
     render();
     return;
   }
+  if (go === 'compare') return request('compare', { split: $('split').value });
   if (go === 'note') return request('note', { note: draft });
   if (go === 'refresh') {
     try {
@@ -595,6 +672,8 @@ $('mode').onchange = () => {
     demo: '生成合成行情，只供測試操作。',
     replay: '請提供開始日前至少 51 個交易日的 SPY，所有代號尾日須一致。',
     file: '請提供截至 ' + r.latest + ' 的日線及至少 51 個交易日預熱。下次更新須包含上次尾日。',
+    watch:
+      '按 2024 年底歷史名單固定次序向 Yahoo 逐隻下載，初次跳過缺價股票，直至取得 300 隻，另加 SPY 及 QQQ。需時數分鐘，可在終端查看進度。之後固定名單。',
     yahoo: '只會把代號及日期送到 Yahoo。由最近已完成的交易日開始，紐約時間 16:15 後更新。',
   }[m];
 };
@@ -608,6 +687,7 @@ $('create').onsubmit = async (e) => {
   }
 };
 if (preview) {
+  document.querySelector('nav button:last-child').hidden = true;
   r = preview[index];
   $('message').textContent = '';
   render();

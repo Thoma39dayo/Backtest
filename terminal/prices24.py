@@ -1,4 +1,5 @@
-"""Extract only the V2.4 study panel from pinned OHLCV files. No account or upload."""
+"""Extract the V2.4 or V2.7 study panel from pinned OHLCV files. No account or upload."""
+import argparse
 import csv
 import hashlib
 import json
@@ -48,11 +49,11 @@ def source(i, digest):
     return target
 
 
-def extract():
-    universe = json.loads((HERE / "members-2018-24.json").read_text())
+def extract(wide=False):
+    universe = json.loads((HERE / ("members27.json" if wide else "members-2018-24.json")).read_text())
     names = pa.array(list(universe))
     CACHE.mkdir(parents=True, exist_ok=True)
-    dest = CACHE / "quotes"
+    dest = CACHE / ("quotes27" if wide else "quotes")
     if dest.exists():
         raise FileExistsError(f"Already prepared: {dest}. Keep it for offline reuse.")
     with tempfile.TemporaryDirectory(dir=CACHE) as folder:
@@ -81,4 +82,6 @@ def extract():
 
 
 if __name__ == "__main__":
-    extract()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--wide", action="store_true", help="Build V2.7 historical panel")
+    extract(parser.parse_args().wide)

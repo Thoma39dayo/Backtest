@@ -1,3 +1,5 @@
+import { watch } from './watch27.mjs';
+import { compareBook } from './compare27.mjs';
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -50,7 +52,7 @@ async function readInput(req) {
   let size = 0;
   for await (const c of req) {
     size += c.length;
-    if (size > 32 * 1024 * 1024) throw Error('檔案太大，上限 32 MiB。');
+    if (size > 96 * 1024 * 1024) throw Error('檔案太大，上限 96 MiB。');
     chunks.push(c);
   }
   return JSON.parse(Buffer.concat(chunks).toString());
@@ -67,7 +69,9 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
       ],
     ]),
   );
-  let url;
+  assets.set('/study-ui.js', ['text/javascript', readFileSync(new URL('study-ui.js', import.meta.url))]);
+  let url,
+    preparing = false;
   const server = createServer(async (req, res) => {
     res.setHeader(
       'Content-Security-Policy',
@@ -101,7 +105,19 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
         book,
         previous;
       if (input.action === 'create') {
-        book = await createBook(input, latest, fetchData);
+        if (input.mode === 'watch') {
+          if (preparing) throw Error('已在下載，請等候。');
+          preparing = true;
+          try {
+            const list = await watch({ date: latest, folder: join(folder, 'watch'), fetchData });
+            const text = readFileSync(join(list.out, 'prices.json'), 'utf8');
+            book = await createBook({ ...input, text, filename: 'prices.json', mode: 'file' }, latest);
+            book.mode = 'yahoo';
+            book.watch = { date: latest, excluded: list.excluded };
+          } finally {
+            preparing = false;
+          }
+        } else book = await createBook(input, latest, fetchData);
         id = undefined;
       } else {
         if (input.action === 'read' && !id) id = store.list()[0].id;
@@ -109,6 +125,7 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
         ({ book, rev } = store.get(id));
         if (input.action !== 'read') {
           if (input.rev !== rev) return send(409, { error: '其他視窗已更新，請重新載入。' });
+          if (input.action === 'compare') return send(200, compareBook(book, input.split));
           previous = book;
           book = await change(book, input, latest, fetchData);
         }
@@ -130,7 +147,7 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const { url } = await start();
-  console.log('Backtest V2.6 · ' + url + '\n保持視窗開啟，按 Ctrl+C 停止。');
+  console.log('Backtest V2.7 · ' + url + '\n保持視窗開啟，按 Ctrl+C 停止。');
   if (!process.argv.includes('--no-open'))
     spawn(opener(), [url], { stdio: 'ignore', shell: false }).on('error', () =>
       console.log('請用瀏覽器開啟上述網址。'),

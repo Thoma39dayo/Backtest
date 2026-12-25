@@ -3,16 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Backtest 2.6 · 模擬交易</title>
+    <title>Backtest 2.7 · 模擬交易</title>
     <link rel="stylesheet" href="/dashboard.css" />
   </head>
   <body>
     <header>
       <div class="wrap row">
-        <strong>Backtest <i>2.6</i></strong>
+        <strong>Backtest <i>2.7</i></strong>
         <nav aria-label="分頁">
           <button class="active">總覽</button><button>收市掃描</button><button>持倉風險</button
-          ><button>交易日誌</button>
+          ><button>交易日誌</button><button>策略比較</button>
         </nav>
         <div class="row" id="books">
           <select aria-label="切換戶口" id="account"></select
@@ -46,6 +46,7 @@
             <option value="replay">歷史重播 · 本機 CSV / JSON</option>
             <option value="file">前向模擬 · 手動更新日線</option>
             <option value="yahoo">前向模擬 · Yahoo 日線</option>
+            <option value="watch">前向模擬 · Yahoo 300 股</option>
             <option value="demo">離線示範 · 合成數據</option>
           </select></label
         >
@@ -60,9 +61,13 @@
             step="0.01"
             value="100000"
         /></label>
-        <label data-mode="replay file yahoo"
-          >V2.5 策略<select name="preset">
+        <label data-mode="replay file yahoo watch"
+          >策略<select name="preset">
             <option value="regime">市況分級</option>
+            <option value="leaders">回調 + RS</option>
+            <option value="breakout">放量突破 + RS</option>
+            <option value="dual">回調或突破 + RS</option>
+            <option value="breadth">雙策略 + RS + 寬度</option>
             <option value="base">Relaxed Long</option>
             <option value="volume">相對成交量</option>
             <option value="dynamic">動態風險</option>
@@ -89,6 +94,7 @@
         <button class="primary">建立戶口</button>
       </form>
     </dialog>
+    <script src="/study-ui.js"></script>
     <script src="/dashboard.js"></script>
   </body>
 </html>
