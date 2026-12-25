@@ -170,8 +170,8 @@ const ComparePage = () => {
 
         {result.benchmarkStartDate && result.benchmarkEndDate ? (
           <p className="tnum text-xs text-muted-foreground">
-            基准对比区间：{result.benchmarkStartDate} ~ {result.benchmarkEndDate}
-            （SPY / QQQ 按该区间计算同区间收益）
+            请求区间：{result.benchmarkStartDate} ~ {result.benchmarkEndDate}
+            （SPY / QQQ 按每行实际起止日计算，缺端点时显示 N/A）
           </p>
         ) : null}
 

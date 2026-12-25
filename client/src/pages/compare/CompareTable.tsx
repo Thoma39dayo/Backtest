@@ -42,7 +42,7 @@ interface ReturnCellProps {
 const ReturnCell = ({ value }: ReturnCellProps) => {
   if (value === null) {
     return (
-      <TableCell className="tnum text-right text-muted-foreground">—</TableCell>
+      <TableCell className="tnum text-right text-muted-foreground">N/A</TableCell>
     );
   }
   return (

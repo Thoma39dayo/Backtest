@@ -1,6 +1,6 @@
-import { Inject, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PG_DATABASE, type PostgresJsDatabase } from '@lark-apaas/fullstack-nestjs-core';
-import { asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { strategy } from '@server/database/schema';
 import type { Strategy, StrategyExtraParams } from '@shared/api.interface';
 import { CreateStrategyDto, UpdateStrategyDto } from './strategies.dto';
@@ -16,6 +16,22 @@ function toExtraParams(raw: unknown): StrategyExtraParams {
     if (typeof obj.volumeSpikeRatio === 'number') result.volumeSpikeRatio = obj.volumeSpikeRatio;
   }
   return result;
+}
+
+function validateParams(params: StrategyExtraParams = {}): StrategyExtraParams {
+  const { anchorLookback, emaConvergePct, volumeSpikeRatio } = params;
+  if (anchorLookback !== undefined && (!Number.isInteger(anchorLookback) ||
+      anchorLookback < 1 || anchorLookback > 500)) {
+    throw new BadRequestException('锚定回看周期必须是 1 至 500 的整数');
+  }
+  if (emaConvergePct !== undefined && (!Number.isFinite(emaConvergePct) ||
+      emaConvergePct < 0 || emaConvergePct > 100)) {
+    throw new BadRequestException('EMA 收敛阈值须在 0 至 100 之间');
+  }
+  if (volumeSpikeRatio !== undefined && !Number.isFinite(volumeSpikeRatio)) {
+    throw new BadRequestException('成交量倍数须为有效数字');
+  }
+  return toExtraParams(params);
 }
 
 function mapRow(row: StrategyRow): Strategy {
@@ -68,7 +84,7 @@ export class StrategiesService {
   }
 
   async create(dto: CreateStrategyDto): Promise<Strategy> {
-    if (dto.emaFast > dto.emaMid || dto.emaMid > dto.emaSlow) {
+    if (dto.emaFast >= dto.emaMid || dto.emaMid >= dto.emaSlow) {
       throw new BadRequestException('均线周期需满足 快线 < 中线 < 慢线');
     }
     if (dto.stopPctMin > dto.stopPctMax) {
@@ -92,7 +108,7 @@ export class StrategiesService {
         trimPct: String(dto.trimPct),
         allowShort: dto.allowShort,
         isDefault: false,
-        params: dto.params ?? {},
+        params: validateParams(dto.params ?? {}),
       })
       .returning();
     return mapRow(inserted[0]);
@@ -103,7 +119,7 @@ export class StrategiesService {
     const nextFast = dto.emaFast ?? existing.emaFast;
     const nextMid = dto.emaMid ?? existing.emaMid;
     const nextSlow = dto.emaSlow ?? existing.emaSlow;
-    if (nextFast > nextMid || nextMid > nextSlow) {
+    if (nextFast >= nextMid || nextMid >= nextSlow) {
       throw new BadRequestException('均线周期需满足 快线 < 中线 < 慢线');
     }
     const nextMin = dto.stopPctMin ?? existing.stopPctMin;
@@ -129,15 +145,29 @@ export class StrategiesService {
     if (dto.trimAtR !== undefined) patch.trimAtR = String(dto.trimAtR);
     if (dto.trimPct !== undefined) patch.trimPct = String(dto.trimPct);
     if (dto.allowShort !== undefined) patch.allowShort = dto.allowShort;
-    if (dto.params !== undefined) patch.params = dto.params;
+    if (dto.params !== undefined) {
+      patch.params = validateParams({ ...existing.params, ...dto.params });
+    }
+
+    const parametersChanged = Object.entries(patch).some(([key, value]) => {
+      if (key === 'name' || key === 'description' || key === 'updatedAt') return false;
+      if (key === 'params') return JSON.stringify(existing.params) !== JSON.stringify(value);
+      return String(existing[key as keyof Strategy]) !== String(value);
+    });
+    if (parametersChanged) {
+      const version = /^(\d+)\.(\d+)$/.exec(existing.version);
+      if (!version) throw new ConflictException('无法递增旧版本号，请复制为新策略');
+      patch.version = version[1] + '.' + (Number(version[2]) + 1);
+      if (patch.version.length > 16) throw new ConflictException('版本号过长，请复制为新策略');
+    }
 
     const updated: StrategyRow[] = await this.db
       .update(strategy)
       .set(patch)
-      .where(eq(strategy.id, id))
+      .where(and(eq(strategy.id, id), eq(strategy.version, existing.version)))
       .returning();
     if (updated.length === 0) {
-      throw new NotFoundException('策略不存在');
+      throw new ConflictException('策略已更改或删除，请刷新后重试');
     }
     return mapRow(updated[0]);
   }

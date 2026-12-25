@@ -9,7 +9,7 @@ import {
   EmptyTitle,
 } from '@client/src/components/ui/empty';
 import { cn } from '@client/src/lib/utils';
-import type { RegressionRunSummary } from '@shared/api.interface';
+import { SYNTHETIC_LABEL, SYNTHETIC_SYMBOLS, type RegressionRunSummary } from '@shared/api.interface';
 import {
   fmtDateTime,
   getRegressionStatusMeta,
@@ -110,6 +110,7 @@ const RegressionList = ({
                     <span className="tnum mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
                       <span className="font-medium text-foreground">
                         {run.symbol}
+                        {SYNTHETIC_SYMBOLS.includes(run.symbol) ? ' · ' + SYNTHETIC_LABEL : ''}
                       </span>
                       <span>
                         窗口 {run.windowDays} 天 · 步长 {run.stepDays} 天

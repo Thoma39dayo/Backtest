@@ -391,3 +391,67 @@ describe('transaction costs and metrics', () => {
     assert.equal(result.accounting.reconciled, true);
   });
 });
+
+describe('V2.1 execution order', () => {
+  for (const direction of ['LONG', 'SHORT'] as const) {
+    const sign = direction === 'LONG' ? 1 : -1;
+    const stopPrice = 100 - 2 * sign;
+    const signal = { date: dateAt(60), direction, stopPrice };
+
+    it(direction + ' rejects the raw stop quote before adding costs', () => {
+      const bars = buildBars(63, { 61: flatBar(61, stopPrice) });
+      const result = runScripted(bars, [signal], {
+        executionMode: 'next_open',
+        costs: { ...ZERO_COSTS, slippagePct: 0.05 },
+      });
+      assert.equal(result.trades.length, 0);
+      assert.equal(result.finalEquity, 100000);
+    });
+
+    it(direction + ' fills a gap through 3R before the reversal', () => {
+      const open = 100 + 7 * sign;
+      const result = runScripted(buildBars(63, {
+        61: { open, high: 108, low: 92, close: 100 - sign },
+      }), [signal]);
+      assert.equal(result.trades[0].trimPrice, open);
+      assert.equal(result.trades[0].exitDate, dateAt(61));
+      assert.equal(result.finalEquity, 100262.5);
+      assert.ok(result.accounting.reconciled);
+    });
+
+    it(direction + ' still stops first when the intraday order is unknown', () => {
+      const result = runScripted(buildBars(63, {
+        61: { open: 100, high: 108, low: 92, close: 100 },
+      }), [signal]);
+      assert.equal(result.trades[0].trimQty, 0);
+      assert.equal(result.finalEquity, 99500);
+    });
+
+    it(direction + ' credits ordinary trim once and stops on confirmed reversal', () => {
+      const result = runScripted(buildBars(63, {
+        61: { high: sign > 0 ? 107 : 101, low: sign > 0 ? 99 : 93, close: 100 - sign },
+      }), [signal]);
+      assert.equal(result.trades[0].exitDate, dateAt(61));
+      assert.equal(result.trades[0].trimPnl, 225);
+      assert.equal(result.finalEquity, 100225);
+      assert.ok(result.accounting.reconciled);
+    });
+  }
+
+  it('charges three nights for a Friday close to Monday exit, with no fourth fee', () => {
+    const bars = buildBars(60, { 59: { tradeDate: dateAt(61) } });
+    const result = runScripted(bars, [
+      { date: dateAt(58), direction: 'SHORT', stopPrice: 102 },
+    ], { costs: { ...ZERO_COSTS, borrowRateAnnualPct: 3.65 } });
+    assert.equal(result.metrics.totalBorrowCost, 7.5);
+    assert.equal(result.finalEquity, 99992.5);
+    assert.ok(result.accounting.reconciled);
+  });
+
+  it('averages capital exposure over idle days too', () => {
+    const result = runScripted(buildBars(62, { 61: { low: 97 } }), [
+      { date: dateAt(60), direction: 'LONG', stopPrice: 98 },
+    ]);
+    assert.equal(result.metrics.capitalExposurePct, 0.4);
+  });
+});

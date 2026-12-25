@@ -359,6 +359,137 @@ export function runBacktestWithSignals(
   return simulate(bars, params, initialCapital, options, signals);
 }
 
+// Both engines use the same causal indicators, price eligibility and fill ordering.
+export function createSignalScanner(bars: EngineBar[], params: EngineParams) {
+  const closes: number[] = bars.map((b: EngineBar) => b.close);
+  const emaFast: number[] = computeEma(closes, params.emaFast);
+  const emaMid: number[] = computeEma(closes, params.emaMid);
+  const emaSlow: number[] = computeEma(closes, params.emaSlow);
+  const adr: number[] = computeAdr(bars, 20);
+  const longAvwap: number[] = computeAnchoredVwap(
+    bars,
+    params.anchorLookback,
+    'low',
+  );
+  const shortAvwap: number[] = computeAnchoredVwap(
+    bars,
+    params.anchorLookback,
+    'high',
+  );
+
+  const tolerance = Math.max(0.5, params.emaConvergePct) / 100;
+
+  function inspect(i: number) {
+    const bar = bars[i];
+    const fast = emaFast[i];
+    const mid = emaMid[i];
+    const slow = emaSlow[i];
+    if (![fast, mid, slow].every(Number.isFinite)) return null;
+    if (i < 20) return null;
+    const gain1m =
+      closes[i - 20] > 0
+        ? ((bar.close - closes[i - 20]) / closes[i - 20]) * 100
+        : 0;
+    const adrOk = Number.isNaN(adr[i]) ? false : adr[i] >= params.adrMin;
+    const momentumOk = gain1m >= params.gainMin1m;
+    const longTrend =
+      fast > mid && mid > slow && bar.close > fast && bar.close > longAvwap[i];
+    const longReclaim =
+      bar.low <= fast * (1 + tolerance) && bar.close > bar.open;
+    const shortTrend =
+      fast < mid &&
+      mid < slow &&
+      bar.close < fast &&
+      bar.close < shortAvwap[i];
+    const shortReject =
+      bar.high >= fast * (1 - tolerance) && bar.close < bar.open;
+    const longMomentum = adrOk && momentumOk;
+    const shortMomentum = adrOk && params.allowShort && gain1m <= -params.gainMin1m;
+    const trend = (longMomentum && longTrend) || (shortMomentum && shortTrend);
+    const stages = { adr: adrOk, momentum: longMomentum || shortMomentum, trend };
+    const direction = longMomentum && longTrend && longReclaim ? 'LONG' as const
+      : shortMomentum && shortTrend && shortReject ? 'SHORT' as const : null;
+    if (!direction) return { stages, gain1m, adr: adr[i], signal: null };
+    let rawStop: number;
+    let distPct: number;
+    if (direction === 'LONG') {
+      rawStop = bar.low;
+      distPct = bar.close > 0 ? ((bar.close - rawStop) / bar.close) * 100 : 0;
+    } else {
+      rawStop = bar.high;
+      distPct = bar.close > 0 ? ((rawStop - bar.close) / bar.close) * 100 : 0;
+    }
+    const clampedDist = clamp(distPct, params.stopPctMin, params.stopPctMax);
+    const stopPrice =
+      direction === 'LONG'
+        ? bar.close * (1 - clampedDist / 100)
+        : bar.close * (1 + clampedDist / 100);
+    return { stages, gain1m, adr: adr[i], signal: { direction, stopPrice } };
+  }
+  return { emaFast, emaSlow, inspect };
+}
+
+export function entryTerms(
+  direction: EngineTrade['direction'], stopSeed: number, rawPrice: number,
+  entryPrice: number, params: EngineParams,
+) {
+  // The opening quote determines eligibility. A worse fill cannot revive a broken setup.
+  if (direction === 'LONG' ? rawPrice <= stopSeed : rawPrice >= stopSeed) return null;
+  if (!(entryPrice > 0)) return null;
+  let stop = stopSeed;
+  if (direction === 'LONG') {
+    if (entryPrice <= stop) return null;
+    const riskPct = ((entryPrice - stop) / entryPrice) * 100;
+    if (riskPct > params.stopPctMax + 1e-6) {
+      stop = entryPrice * (1 - params.stopPctMax / 100);
+    } else if (riskPct < params.stopPctMin - 1e-6) {
+      stop = entryPrice * (1 - params.stopPctMin / 100);
+    }
+  } else {
+    if (entryPrice >= stop) return null;
+    const riskPct = ((stop - entryPrice) / entryPrice) * 100;
+    if (riskPct > params.stopPctMax + 1e-6) {
+      stop = entryPrice * (1 + params.stopPctMax / 100);
+    } else if (riskPct < params.stopPctMin - 1e-6) {
+      stop = entryPrice * (1 + params.stopPctMin / 100);
+    }
+  }
+  const riskPerUnit = Math.abs(entryPrice - stop);
+  if (!(riskPerUnit > 0)) return null;
+  return { stop, riskPerUnit };
+}
+
+// trim must update remainingQty, trimmed and the new stop before returning.
+export function processDailyOrders(
+  pos: Pick<Position, 'direction' | 'entryPrice' | 'stopPrice' | 'trimmed' | 'initialRiskPerUnit' | 'remainingQty'>,
+  bar: EngineBar, params: EngineParams,
+  trim: (price: number) => void, close: (price: number) => void,
+) {
+  const long = pos.direction === 'LONG';
+  const target = pos.entryPrice + (long ? 1 : -1) * params.trimAtR * pos.initialRiskPerUnit;
+  const atTarget = (price: number) => long ? price >= target : price <= target;
+  const atStop = (price: number) => long ? price <= pos.stopPrice : price >= pos.stopPrice;
+  const adverse = long ? bar.low : bar.high;
+
+  // The open is known. Only the relative order of later extremes is ambiguous.
+  if (atStop(bar.open)) {
+    close(bar.open);
+  } else if (!pos.trimmed && atTarget(bar.open) && params.trimPct > 0) {
+    trim(bar.open);
+    if (pos.remainingQty > 0 && atStop(adverse)) {
+      close(pos.stopPrice);
+    }
+  } else if (atStop(adverse)) {
+    close(pos.stopPrice);
+  } else if (!pos.trimmed && atTarget(long ? bar.high : bar.low)) {
+    trim(target);
+    // If even the close crossed the new stop, the reversal after the trim is certain.
+    if (pos.remainingQty > 0 && pos.trimmed && atStop(bar.close)) {
+      close(pos.stopPrice);
+    }
+  }
+}
+
 function simulate(
   bars: EngineBar[],
   params: EngineParams,
@@ -420,21 +551,7 @@ function simulate(
     );
   }
 
-  const closes: number[] = bars.map((b: EngineBar) => b.close);
-  const emaFast: number[] = computeEma(closes, params.emaFast);
-  const emaMid: number[] = computeEma(closes, params.emaMid);
-  const emaSlow: number[] = computeEma(closes, params.emaSlow);
-  const adr: number[] = computeAdr(bars, 20);
-  const longAvwap: number[] = computeAnchoredVwap(
-    bars,
-    params.anchorLookback,
-    'low',
-  );
-  const shortAvwap: number[] = computeAnchoredVwap(
-    bars,
-    params.anchorLookback,
-    'high',
-  );
+  const { emaFast, inspect } = createSignalScanner(bars, params);
 
   const scriptedByDate = new Map<string, ScriptedEntrySignal>();
   if (scriptedSignals) {
@@ -462,10 +579,9 @@ function simulate(
   let totalSlippage = 0;
   let totalBorrowCost = 0;
   let exposureSum = 0;
-  let exposureDays = 0;
+  let fullPrecisionNet = 0;
+  let fullPrecisionGross = 0;
   let daysInMarket = 0;
-  const tolerance = Math.max(0.5, params.emaConvergePct) / 100;
-
   const pushTrade = (
     pos: Position,
     remainingGross: number,
@@ -477,6 +593,8 @@ function simulate(
     const costsOnTrade = pos.commission + pos.borrowCost;
     const netPnl = totalGross - costsOnTrade;
     const grossPnl = totalGross + pos.slippageCost;
+    fullPrecisionNet += netPnl;
+    fullPrecisionGross += grossPnl;
     const weightedExitPrice =
       pos.originalQty > 0
         ? (pos.trimQty * pos.trimPrice +
@@ -520,27 +638,9 @@ function simulate(
   ): void => {
     const side: 'buy' | 'sell' = direction === 'LONG' ? 'buy' : 'sell';
     const entryPrice = adjustPrice(rawPrice, side);
-    if (!(entryPrice > 0)) return;
-    let stop = stopSeed;
-    if (direction === 'LONG') {
-      if (entryPrice <= stop) return;
-      const riskPct = ((entryPrice - stop) / entryPrice) * 100;
-      if (riskPct > params.stopPctMax + 1e-6) {
-        stop = entryPrice * (1 - params.stopPctMax / 100);
-      } else if (riskPct < params.stopPctMin - 1e-6) {
-        stop = entryPrice * (1 - params.stopPctMin / 100);
-      }
-    } else {
-      if (entryPrice >= stop) return;
-      const riskPct = ((stop - entryPrice) / entryPrice) * 100;
-      if (riskPct > params.stopPctMax + 1e-6) {
-        stop = entryPrice * (1 + params.stopPctMax / 100);
-      } else if (riskPct < params.stopPctMin - 1e-6) {
-        stop = entryPrice * (1 + params.stopPctMin / 100);
-      }
-    }
-    const riskPerUnit = Math.abs(entryPrice - stop);
-    if (!(riskPerUnit > 0)) return;
+    const terms = entryTerms(direction, stopSeed, rawPrice, entryPrice, params);
+    if (!terms) return;
+    const { stop, riskPerUnit } = terms;
     const equity = realizedEquity;
     const riskDollars = equity * (params.riskPerTrade / 100);
     const qtyByRisk = riskDollars / riskPerUnit;
@@ -633,72 +733,29 @@ function simulate(
     }
   };
 
-  const evaluateSignal = (
-    i: number,
-  ): { direction: 'LONG' | 'SHORT'; stopPrice: number } | null => {
-    const bar = bars[i];
-    const fast = emaFast[i];
-    const mid = emaMid[i];
-    const slow = emaSlow[i];
-    if (Number.isNaN(fast) || Number.isNaN(mid) || Number.isNaN(slow)) return null;
-    if (scriptedSignals) {
-      const scripted = scriptedByDate.get(bar.tradeDate);
-      if (!scripted) return null;
-      scriptedByDate.delete(bar.tradeDate);
-      return { direction: scripted.direction, stopPrice: scripted.stopPrice };
-    }
-    if (i < 20) return null;
-    const gain1m =
-      closes[i - 20] > 0
-        ? ((bar.close - closes[i - 20]) / closes[i - 20]) * 100
-        : 0;
-    const adrOk = Number.isNaN(adr[i]) ? false : adr[i] >= params.adrMin;
-    const momentumOk = gain1m >= params.gainMin1m;
-    const longTrend =
-      fast > mid && mid > slow && bar.close > fast && bar.close > longAvwap[i];
-    const longReclaim =
-      bar.low <= fast * (1 + tolerance) && bar.close > bar.open;
-    const shortTrend =
-      fast < mid &&
-      mid < slow &&
-      bar.close < fast &&
-      bar.close < shortAvwap[i];
-    const shortReject =
-      bar.high >= fast * (1 - tolerance) && bar.close < bar.open;
-    let direction: 'LONG' | 'SHORT' | null = null;
-    if (longTrend && longReclaim && adrOk && momentumOk) {
-      direction = 'LONG';
-    } else if (
-      params.allowShort &&
-      shortTrend &&
-      shortReject &&
-      adrOk &&
-      gain1m <= -params.gainMin1m
-    ) {
-      direction = 'SHORT';
-    }
-    if (direction === null) return null;
-    let rawStop: number;
-    let distPct: number;
-    if (direction === 'LONG') {
-      rawStop = bar.low;
-      distPct = bar.close > 0 ? ((bar.close - rawStop) / bar.close) * 100 : 0;
-    } else {
-      rawStop = bar.high;
-      distPct = bar.close > 0 ? ((rawStop - bar.close) / bar.close) * 100 : 0;
-    }
-    const clampedDist = clamp(distPct, params.stopPctMin, params.stopPctMax);
-    const stopPrice =
-      direction === 'LONG'
-        ? bar.close * (1 - clampedDist / 100)
-        : bar.close * (1 + clampedDist / 100);
-    return { direction, stopPrice };
+  const evaluateSignal = (i: number) => {
+    if (!scriptedSignals) return inspect(i)?.signal ?? null;
+    if (i + 1 < Math.max(params.emaFast, params.emaMid, params.emaSlow)) return null;
+    const date = bars[i].tradeDate;
+    const scripted = scriptedByDate.get(date);
+    scriptedByDate.delete(date);
+    return scripted ?? null;
   };
 
   for (let i = startIdx; i <= endIdx; i += 1) {
     const bar = bars[i];
     const fast = emaFast[i];
     const emaReady = !Number.isNaN(fast);
+
+    // Carry the previous close's short quantity over the actual calendar interval.
+    if (position !== null && position.direction === 'SHORT' && i > 0 && costs.borrowRateAnnualPct > 0) {
+      const previous = bars[i - 1];
+      const days = dayDiff(previous.tradeDate, bar.tradeDate);
+      const fee = position.remainingQty * previous.close * costs.borrowRateAnnualPct / 100 * days / 365;
+      realizedEquity -= fee;
+      position.borrowCost += fee;
+      totalBorrowCost += fee;
+    }
 
     if (position !== null && pendingExit !== null) {
       const exit: PendingExit = pendingExit;
@@ -720,35 +777,10 @@ function simulate(
 
     if (position !== null) {
       const pos: Position = position;
-      if (pos.direction === 'LONG') {
-        if (bar.low <= pos.stopPrice) {
-          const fill = Math.min(bar.open, pos.stopPrice);
-          closePosition(pos, fill, bar.tradeDate, 'stop_loss');
-        } else if (!pos.trimmed && pos.initialRiskPerUnit > 0) {
-          const target = pos.entryPrice + params.trimAtR * pos.initialRiskPerUnit;
-          if (bar.high >= target) {
-            trimPosition(pos, Math.max(bar.open, target), bar.tradeDate);
-          }
-        }
-      } else {
-        if (bar.high >= pos.stopPrice) {
-          const fill = Math.max(bar.open, pos.stopPrice);
-          closePosition(pos, fill, bar.tradeDate, 'stop_loss');
-        } else if (!pos.trimmed && pos.initialRiskPerUnit > 0) {
-          const target = pos.entryPrice - params.trimAtR * pos.initialRiskPerUnit;
-          if (bar.low <= target) {
-            trimPosition(pos, Math.min(bar.open, target), bar.tradeDate);
-          }
-        }
-      }
-    }
-
-    if (position !== null && position.direction === 'SHORT' && costs.borrowRateAnnualPct > 0) {
-      const pos: Position = position;
-      const daily = (pos.remainingQty * bar.close * (costs.borrowRateAnnualPct / 100)) / 365;
-      realizedEquity -= daily;
-      pos.borrowCost += daily;
-      totalBorrowCost += daily;
+      processDailyOrders(pos, bar, params,
+        price => trimPosition(pos, price, bar.tradeDate),
+        price => closePosition(pos, price, bar.tradeDate, 'stop_loss'),
+      );
     }
 
     if (position !== null && emaReady) {
@@ -791,7 +823,6 @@ function simulate(
       const sign = pos.direction === 'LONG' ? 1 : -1;
       markEquity += pos.remainingQty * (bar.close - pos.entryPrice) * sign;
       daysInMarket += 1;
-      exposureDays += 1;
       exposureSum +=
         markEquity > 0 ? ((pos.remainingQty * bar.close) / markEquity) * 100 : 0;
     }
@@ -809,19 +840,9 @@ function simulate(
   }
 
   const finalEquity = round(realizedEquity, 2);
-  const sumTradePnlRaw = trades.reduce(
-    (acc: number, t: EngineTrade) => acc + t.pnl,
-    0,
-  );
-  const sumGrossPnlRaw = trades.reduce(
-    (acc: number, t: EngineTrade) => acc + t.grossPnl,
-    0,
-  );
-  const rawFinalEquity = realizedEquity;
-  const difference = round(
-    rawFinalEquity - (initialCapital + sumTradePnlRaw),
-    2,
-  );
+  const sumTradePnlRaw = fullPrecisionNet;
+  const sumGrossPnlRaw = fullPrecisionGross;
+  const difference = round(realizedEquity - (initialCapital + fullPrecisionNet), 2);
 
   let peak = initialCapital;
   let maxDrawdown = 0;
@@ -1026,7 +1047,7 @@ function simulate(
     avgLossDollar: round(avgLossDollar, 2),
     avgRMultiple: round(avgRMultiple, 2),
     expectedValuePerTrade: round(
-      trades.length > 0 ? trades.reduce((acc: number, t: EngineTrade) => acc + t.pnl, 0) / trades.length : 0,
+      trades.length > 0 ? fullPrecisionNet / trades.length : 0,
       2,
     ),
     expectancyR: round(avgRMultiple, 2),
@@ -1036,7 +1057,7 @@ function simulate(
     largestWinningTrade: round(largestWinningTrade, 2),
     largestLosingTrade: round(largestLosingTrade, 2),
     capitalExposurePct:
-      exposureDays > 0 ? round(exposureSum / exposureDays, 2) : 0,
+      totalTradingDays > 0 ? round(exposureSum / totalTradingDays, 2) : 0,
     timeInMarketPct:
       totalTradingDays > 0 ? round((daysInMarket / totalTradingDays) * 100, 2) : 0,
     grossProfit,
@@ -1065,7 +1086,7 @@ function simulate(
       finalEquity,
       sumTradePnl: round(sumTradePnlRaw, 2),
       difference,
-      reconciled: Math.abs(difference) <= 0.02,
+      reconciled: Math.abs(difference) <= 0.01,
     },
     warnings,
     executionMode,

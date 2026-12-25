@@ -60,3 +60,6 @@ pnpm-lock.yaml
 # Agent files
 .agent/
 .npm_cache
+
+# Local-only quotes, exports and portfolio reports
+/backtest-local/

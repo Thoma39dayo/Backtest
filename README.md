@@ -1,5 +1,28 @@
 # Martin Luk 策略回测与回归测试平台
 
+## V2.7 觀察池及策略比較
+
+使用 Node.js 24，在專案根目錄執行 node terminal/dashboard.mjs，或開啟 Start-Mac.command / Start-Windows.cmd 選 9。支援 Yahoo 300 股掃描、相對強度排名、放量突破、市場寬度及五組策略樣本外比較。[使用說明及歷史測試](terminal/V27.md)
+
+## V2.6 本機模擬交易
+
+用 Node.js 24 在專案根目錄執行 `node terminal/dashboard.mjs`，或開啟 Start-Windows.cmd / Start-Mac.command 選 9。提供收市掃描、候選排名、逐日重播、前向模擬、風險監察和交易日誌。只在本機記錄模擬成交。詳見 [V2.6 使用指南](terminal/PAPER.md)。
+
+## V2.5 本機策略研究
+
+使用 Node.js 24 執行 `node terminal/start.mjs` 選 8，或使用 Start-Windows.cmd / Start-Mac.command。比較相對成交量、板塊強度、動態倉位與市況分級，並用相同樣本做風險模擬和成交壓力測試。詳見 [V2.5 使用指南](terminal/README.md)。原有 V2.4 及更早版本功能保留。
+
+## V2.4 本機組合回測
+
+選項 7 比較原有股票池、2018–2024 歷史成分樣本及合併組。先按 [V2.4 指南](terminal/README.md) 準備本機 CSV 或下載歷史行情。報告包含資料缺漏及壓力測試。
+
+執行 `node terminal/start.mjs` 選 6，讀取本機日線做 Relaxed Long、相對強度、大市過濾和保守成交比較。支援滾動前進驗證、歷史成分變動及分鐘線成交覆核。詳見 [V2.3 使用指南](terminal/README.md)。
+
+在專案根目錄使用 Node.js 24 執行 `node terminal/start.mjs`，選 1 試跑。毋須飛書或安裝 npm 依賴。支援本機行情、每日掃描、共用資金組合、分段驗證、離線報告及飛書 JSON 備份匯入。詳見 [Mac 使用及搬遷指南](terminal/README.md)。
+
+下方說明適用於原有飛書網站。
+
+
 量化策略研究工具，实现 Martin Luk（2025 US Investing Championship 冠军）的回调交易策略：
 支持策略参数配置、真实历史行情下载 / CSV 导入、单次回测、多窗口回归测试与多标的基准对比。
 
