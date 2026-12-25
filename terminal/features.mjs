@@ -77,15 +77,15 @@ export function features(src, i, spy, si, returns, fixed) {
     const d = bars[i + k].tradeDate;
     if (index[si + k]?.tradeDate !== d) throw Error('Unaligned SPY history ' + d);
     const rf = change(index, si + k);
-    const xs = returns.get(d);
-    if (!xs) throw Error('Missing industry session ' + d);
+    const xs = returns?.get(d);
+    if (returns && !xs) throw Error('Missing industry session ' + d);
     if (k < 0) {
       stock.push(change(bars, i + k) - rf);
-      xs.forEach((v, j) => sector[j].push(v - rf));
+      xs?.forEach((v, j) => sector[j].push(v - rf));
     }
     if (k > -20) {
       short.push(change(bars, i + k));
-      xs.forEach((v, j) => (trailing[j] *= 1 + v));
+      xs?.forEach((v, j) => (trailing[j] *= 1 + v));
     }
   }
   const avg = short.reduce((a, b) => a + b, 0) / 20;
@@ -94,7 +94,7 @@ export function features(src, i, spy, si, returns, fixed) {
     rho = null;
   if (fixed !== undefined) {
     best = industries.indexOf(fixed);
-  } else {
+  } else if (returns) {
     sector.forEach((xs, j) => {
       const c = correlation(stock, xs);
       if (c !== null && c > (rho ?? 0)) {

@@ -34,10 +34,21 @@ async function saved() {
 try {
   for (;;) {
     console.log(
-      '\nBacktest 2.5　/　本機組合回測\n  1　離線示範\n  2　下載美股日線並回測\n  3　用本機 CSV 或 JSON 回測\n  4　匯入飛書 JSON 備份\n  5　重用已匯入或下載嘅日線\n  6　V2.3 研究比較及前進驗證（本機日線）\n  7　V2.4 歷史股票池比較（2018–2024）\n  8　V2.5 成交量、板塊、市況、調倉與風險模擬\n  0　離開',
+      '\nBacktest 2.6　/　本機組合回測\n  1　離線示範\n  2　下載美股日線並回測\n  3　用本機 CSV 或 JSON 回測\n  4　匯入飛書 JSON 備份\n  5　重用已匯入或下載嘅日線\n  6　V2.3 研究比較及前進驗證（本機日線）\n  7　V2.4 歷史股票池比較（2018–2024）\n  8　V2.5 成交量、板塊、市況、調倉與風險模擬\n  9　V2.6 本機儀表板、掃股及模擬交易\n  0　離開',
     );
     const mode = await ask('選擇', '1');
     if (mode === '0') break;
+    if (mode === '9') {
+      term.close();
+      const result = spawnSync(
+        process.execPath,
+        ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', 'terminal/dashboard.mjs'],
+        { stdio: 'inherit' },
+      );
+      if (result.error) throw result.error;
+      process.exitCode = result.status ?? 0;
+      break;
+    }
     const args = [];
     if (mode === '1') args.push('demo', '--open');
     else if (mode === '8') {

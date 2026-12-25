@@ -1,5 +1,9 @@
 # Martin Luk 策略回测与回归测试平台
 
+## V2.6 本機模擬交易
+
+用 Node.js 24 在專案根目錄執行 `node terminal/dashboard.mjs`，或開啟 Start-Windows.cmd / Start-Mac.command 選 9。提供收市掃描、候選排名、逐日重播、前向模擬、風險監察和交易日誌。只在本機記錄模擬成交。詳見 [V2.6 使用指南](terminal/PAPER.md)。
+
 ## V2.5 本機策略研究
 
 使用 Node.js 24 執行 `node terminal/start.mjs` 選 8，或使用 Start-Windows.cmd / Start-Mac.command。比較相對成交量、板塊強度、動態倉位與市況分級，並用相同樣本做風險模擬和成交壓力測試。詳見 [V2.5 使用指南](terminal/README.md)。原有 V2.4 及更早版本功能保留。

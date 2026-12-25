@@ -1,4 +1,4 @@
-import { features, decide } from './features.mjs';
+import { features, decide, marketState } from './features.mjs';
 import { replay } from './execution.mjs';
 import { intervals, strength } from './selection.mjs';
 import { createHash } from 'node:crypto';
@@ -64,9 +64,15 @@ export function runPortfolio(series, options) {
     partial = false,
     universe = {},
     synthetic = false,
+    paper = false,
   } = options;
   const params = { ...defaults, ...options.strategy };
-  if (lab && (params.allowShort || !lab.returns || params.emaSlow !== 50))
+  if (paper && (!lab || Object.keys(universe).length || rs || market || relative))
+    throw Error('Paper mode requires fixed long-only lab settings');
+  if (
+    lab &&
+    (params.allowShort || (!lab.returns && (!paper || lab.rules.sector)) || params.emaSlow !== 50)
+  )
     throw Error('Lab requires long-only, EMA50 and industry returns');
   if (rs && (params.allowShort || relative))
     throw Error('Use --rs with a long-only strategy and without --relative');
@@ -117,7 +123,8 @@ export function runPortfolio(series, options) {
     throw Error('Invalid strategy, costs, capital or slots');
   if (days(checkDate(from), checkDate(to)) > 20000) throw Error('Choose a shorter time range');
   const sessions = getUsTradingDays(from, to, 20001);
-  if (sessions.length < 2) throw Error('At least two sessions required');
+  if (paper && !sessions.length) throw Error('No trading sessions');
+  if (!paper && sessions.length < 2) throw Error('At least two sessions required');
   const first = sessions[0],
     last = sessions.at(-1);
   const symbols = Object.keys(series)
@@ -162,7 +169,7 @@ export function runPortfolio(series, options) {
       active.push(...dates);
       if (m.settlement !== undefined && m.to <= to && dates.at(-1) !== m.to)
         throw Error('Settlement must be on a trading day: ' + symbol);
-      ends.set(dates.at(-1), dates.at(-1) === m.to ? m.settlement : undefined);
+      if (!paper) ends.set(dates.at(-1), dates.at(-1) === m.to ? m.settlement : undefined);
     }
     if (!active.length) continue;
     const bars = input.filter((b) => b.tradeDate <= active.at(-1));
@@ -231,8 +238,12 @@ export function runPortfolio(series, options) {
     throw Error('SPY required for --market, --relative or --rs');
   const benchmarks = {};
   for (const s of ['SPY', 'QQQ']) {
-    benchmarks[s] = endpointReturn(bench[s] ?? new Map(), first, last);
-    if (!synthetic && benchmarks[s] === null) warnings.push(s + ' 缺少基準端點，回報為 N/A。');
+    benchmarks[s] =
+      paper && first === last && bench[s]?.has(first)
+        ? 0
+        : endpointReturn(bench[s] ?? new Map(), first, last);
+    if (!synthetic && (!paper || bench[s]) && benchmarks[s] === null)
+      warnings.push(s + ' 缺少基準端點，回報為 N/A。');
   }
   const positions = new Map(),
     trades = [],
@@ -448,8 +459,80 @@ export function runPortfolio(series, options) {
   const unresolved = events.filter((e) => e.resolution !== 'minute_resolved').length;
   if (unresolved) warnings.push('有 ' + unresolved + ' 次價格觸發先後未明，已按成交假設處理。');
   if (minutes.size && !usedMinutes.size) warnings.push('提供的分鐘線沒有覆蓋持倉日。');
-  const difference = balance - capital - trades.reduce((s, t) => s + t.pnl, 0);
-  if (positions.size || Math.abs(difference) > 0.005) throw Error('Portfolio reconciliation failed');
+  const open = [...positions.values()];
+  const difference =
+    balance - capital - trades.reduce((s, t) => s + t.pnl, 0) - open.reduce((s, p) => s + p.net, 0);
+  const { equity, gross } = mark('close');
+  function paperAccount() {
+    const holdings = open.map((p) => ({
+      symbol: p.symbol,
+      entryDate: p.entryDate,
+      signalDate: p.signalDate,
+      entryPrice: p.entryPrice,
+      initialStop: p.initialStop,
+      quantity: p.originalQty,
+      remaining: p.remainingQty,
+      stop: p.stopPrice,
+      close: p.bar.close,
+      realized: p.net,
+      unrealized: p.remainingQty * (p.bar.close - p.entryPrice),
+      risk: p.remainingQty * Math.max(0, p.bar.close - p.stopPrice),
+      exitPending: p.exit,
+      fills: p.fills,
+    }));
+    const spy = scans.get('SPY'),
+      i = spy.idx.get(last);
+    const todays = new Map(signals.filter((o) => o.date === last).map((o) => [o.symbol, o]));
+    const scanner = diagnostics
+      .map(({ symbol }) => {
+        const s = scans.get(symbol),
+          j = s.idx.get(last);
+        const x = j >= warmup ? s.scan.inspect(j) : null,
+          order = todays.get(symbol);
+        const status =
+          order?.status ??
+          (positions.has(symbol)
+            ? 'held'
+            : !x
+              ? 'warmup'
+              : !x.stages.adr
+                ? 'adr'
+                : !x.stages.momentum
+                  ? 'momentum'
+                  : !x.stages.trend
+                    ? 'trend'
+                    : 'pullback');
+        return {
+          symbol,
+          close: s.slice[j]?.close,
+          adr: x?.adr,
+          gain1m: x?.gain1m,
+          status,
+          rank: order?.rank,
+          stop: order?.stopPrice,
+          scale: order?.riskScale,
+        };
+      })
+      .sort(
+        (a, b) =>
+          (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
+          (b.gain1m ?? -Infinity) - (a.gain1m ?? -Infinity) ||
+          a.symbol.localeCompare(b.symbol, 'en'),
+      );
+    return {
+      holdings,
+      scanner,
+      pending,
+      regime: marketState(spy.slice[i].close, spy.scan.emaSlow[i], spy.scan.emaSlow[i - 10]),
+      cash: round(equity - gross),
+      gross: round(gross),
+      risk: round(holdings.reduce((s, p) => s + p.risk, 0)),
+      unrealized: round(equity - balance),
+      realized: round(balance - capital),
+    };
+  }
+  if ((!paper && positions.size) || !(Math.abs(difference) <= 0.005))
+    throw Error('Portfolio reconciliation failed');
   for (const d of diagnostics) if (!d.ready) warnings.push(d.symbol + ' 期內沒有可評估日線。');
   if (!diagnostics.some((d) => d.ready)) throw Error('Insufficient history after warm-up');
   signals.sort(
@@ -464,7 +547,8 @@ export function runPortfolio(series, options) {
   const mean = returns.reduce((s, x) => s + x, 0) / returns.length;
   const sd = Math.sqrt(returns.reduce((s, x) => s + (x - mean) ** 2, 0) / (returns.length - 1));
   return {
-    engineVersion: lab ? '2.5' : '2.4',
+    ...(paper ? { paper: paperAccount() } : {}),
+    engineVersion: paper ? '2.6' : lab ? '2.5' : '2.4',
     ...(lab ? { rules: lab.rules } : {}),
     execution: {
       strict,
@@ -490,12 +574,12 @@ export function runPortfolio(series, options) {
     sources,
     summary: {
       ...stats(trades),
-      finalEquity: round(balance),
-      returnPct: round(100 * (balance / capital - 1)),
+      finalEquity: round(equity),
+      returnPct: round(100 * (equity / capital - 1)),
       maxDrawdownPct: round(maxDD),
       avgGrossPct: round(exposureSum / curve.length),
       sharpe: sd > 1e-12 ? round((mean / sd) * Math.sqrt(252)) : null,
-      costs: round(trades.reduce((s, t) => s + t.fees + t.slippage + t.borrow, 0)),
+      costs: round([...trades, ...open].reduce((s, t) => s + t.fees + t.slippage + t.borrow, 0)),
     },
     long: stats(trades.filter((t) => t.direction === 'LONG')),
     short: stats(trades.filter((t) => t.direction === 'SHORT')),
