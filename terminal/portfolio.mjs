@@ -9,7 +9,7 @@ import {
   DEFAULT_ENGINE_COSTS,
   entryTerms,
 } from '../server/modules/backtest/backtest-engine.ts';
-import { getUsTradingDays } from '../server/modules/data-import/trading-calendar.ts';
+import { getUsTradingDays, isUsTradingDay } from '../server/modules/data-import/trading-calendar.ts';
 import { endpointReturn } from '../server/modules/backtest/benchmark.ts';
 
 const { params: extra, ...base } = MARTIN_LUK_DEFAULT;
@@ -91,6 +91,24 @@ export function runPortfolio(series, options) {
     throw Error('Lab requires long-only, EMA50 and industry returns');
   if (rs && (params.allowShort || relative))
     throw Error('Use --rs with a long-only strategy and without --relative');
+  const policy = options.capital29;
+  if (
+    policy &&
+    (!options.validation28 ||
+      variant !== 'dual' ||
+      !lab?.rules.regime ||
+      paper ||
+      options.excludeEntry ||
+      params.allowShort ||
+      params.maxExposure !== 35 ||
+      params.riskPerTrade !== 0.5 ||
+      typeof policy.expand !== 'boolean' ||
+      typeof policy.bullOnly !== 'boolean' ||
+      !Number.isFinite(policy.rate) ||
+      policy.rate < 0 ||
+      policy.rate > 10)
+  )
+    throw Error('Invalid offline capital policy');
   const events = [],
     usedMinutes = new Set();
   const costs = { ...DEFAULT_ENGINE_COSTS, ...options.costs };
@@ -266,7 +284,16 @@ export function runPortfolio(series, options) {
     curve = [];
   const slip = (costs.slippagePct + costs.spreadPct / 2) / 100;
   const fee = (n) => costs.commissionPerOrder + (n * costs.commissionPct) / 100;
-  const limit = params.maxExposure / 100;
+  const baseLimit = params.maxExposure / 100;
+  let credit = 0,
+    previous = policy?.previous ?? null;
+  if (
+    previous !== null &&
+    (checkDate(previous) >= first ||
+      getUsTradingDays(previous, first).length !== 2 ||
+      !isUsTradingDay(previous))
+  )
+    throw Error('Invalid capital carry date');
   let balance = capital,
     peak = capital,
     pending = [],
@@ -320,6 +347,18 @@ export function runPortfolio(series, options) {
 
   let latestRanks;
   for (const date of sessions) {
+    // ACT/365 on prior close cash only. No proceeds from today's fills earn retrospective interest.
+    let interest = 0;
+    if (policy) {
+      if (previous && policy.rate) {
+        const close = mark('close');
+        interest =
+          (((Math.max(0, close.equity - close.gross) * policy.rate) / 100) * days(previous, date)) / 365;
+        balance += interest;
+        credit += interest;
+      }
+      previous = date;
+    }
     // Prior close orders precede entries. Intraday proceeds cannot finance opening fills.
     for (const p of positions.values()) {
       const src = scans.get(p.symbol),
@@ -362,6 +401,8 @@ export function runPortfolio(series, options) {
         continue;
       }
       // Keep gross market value AND entry notional within the account cap after costs.
+      // The previous close determines the entry ceiling. Never use today's SPY close here.
+      const limit = policy?.expand && order.state === 'bull' ? 0.6 : baseLimit;
       const room = limit * (equity - costs.commissionPerOrder) - gross;
       const unit =
         Math.max(bar.open, price) +
@@ -393,6 +434,7 @@ export function runPortfolio(series, options) {
         borrow: 0,
         fills: [],
       });
+      if (policy) order.capPct = round(limit * 100);
       order.status = 'filled';
       order.fillDate = date;
       src.diag.opened++;
@@ -459,6 +501,9 @@ export function runPortfolio(series, options) {
       } else if (decision?.reject) {
         order.status = decision.reject;
         d.filtered++;
+      } else if (policy?.bullOnly && factors.state !== 'bull') {
+        order.status = 'not_bull';
+        d.filtered++;
       } else if (market && regime !== side(order.direction)) {
         order.status = 'market';
         d.filtered++;
@@ -485,6 +530,7 @@ export function runPortfolio(series, options) {
       drawdown: round(dd),
       grossPct: round((100 * gross) / equity),
       positions: positions.size,
+      ...(policy ? { interest, cash: round(equity - gross) } : {}),
       ...(breadth ? { breadth } : {}),
       ...(options.validation28 && spy
         ? {
@@ -499,7 +545,11 @@ export function runPortfolio(series, options) {
   if (minutes.size && !usedMinutes.size) warnings.push('提供的分鐘線沒有覆蓋持倉日。');
   const open = [...positions.values()];
   const difference =
-    balance - capital - trades.reduce((s, t) => s + t.pnl, 0) - open.reduce((s, p) => s + p.net, 0);
+    balance -
+    capital -
+    credit -
+    trades.reduce((s, t) => s + t.pnl, 0) -
+    open.reduce((s, p) => s + p.net, 0);
   const { equity, gross } = mark('close');
   function paperAccount() {
     const holdings = open.map((p) => ({
@@ -596,7 +646,16 @@ export function runPortfolio(series, options) {
   const sd = Math.sqrt(returns.reduce((s, x) => s + (x - mean) ** 2, 0) / (returns.length - 1));
   return {
     ...(paper ? { paper: paperAccount() } : {}),
-    engineVersion: options.validation28 ? '2.8.1' : variant || paper ? '2.7' : lab ? '2.5' : '2.4',
+    ...(policy ? { interest: credit, capital29: policy } : {}),
+    engineVersion: policy
+      ? '2.9'
+      : options.validation28
+        ? '2.8.1'
+        : variant || paper
+          ? '2.7'
+          : lab
+            ? '2.5'
+            : '2.4',
     ...(variant ? { variant } : {}),
     ...(lab ? { rules: lab.rules } : {}),
     execution: {

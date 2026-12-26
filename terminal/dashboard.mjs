@@ -72,7 +72,7 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
       ],
     ]),
   );
-  for (const path of ['validation-ui.js', 'tracking-ui.js', 'validation.css'])
+  for (const path of ['capital-ui.js', 'validation-ui.js', 'tracking-ui.js', 'validation.css'])
     assets.set('/' + path, [
       path.endsWith('js') ? 'text/javascript' : 'text/css',
       readFileSync(new URL(path, import.meta.url)),
@@ -135,26 +135,30 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
         ({ book, rev } = store.get(id));
         if (input.action !== 'read') {
           if (input.rev !== rev) return send(409, { error: '其他視窗已更新，請重新載入。' });
-          if (input.action === 'validate') {
+          if (input.action === 'validate' || input.action === 'capital') {
+            const capitalStudy = input.action === 'capital';
             if (validating) return send(409, { error: '分析進行中，請稍後再試。' });
             validating = true;
             try {
               const report = await new Promise((resolve, reject) => {
-                const w = new Worker(new URL('./job28.mjs', import.meta.url), {
-                  workerData: { book, train: input.train, test: input.test },
-                });
+                const w = new Worker(
+                  new URL(capitalStudy ? './job29.mjs' : './job28.mjs', import.meta.url),
+                  {
+                    workerData: { book, rate: input.rate, train: input.train, test: input.test },
+                  },
+                );
                 w.once('message', (r) => (r.error ? reject(Error(r.error)) : resolve(r.report)));
                 w.once('error', reject);
                 w.once('exit', () => reject(Error('研究程序已結束。')));
               });
               if (store.list().find((b) => b.id === id)?.rev !== rev)
                 return send(409, { error: '戶口已更新，請重新載入。' });
-              const dir = await mkdtemp(join(folder, 'validation28-'));
+              const dir = await mkdtemp(join(folder, capitalStudy ? 'capital29-' : 'validation28-'));
               await writeFile(
-                join(dir, 'validation.json'),
+                join(dir, capitalStudy ? 'capital.json' : 'validation.json'),
                 JSON.stringify({ bookId: id, revision: rev, ...report }),
               );
-              console.log('V2.8 研究紀錄', dir);
+              console.log(capitalStudy ? 'V2.9 資金效率研究' : 'V2.8 研究紀錄', dir);
               return send(200, report);
             } finally {
               validating = false;
@@ -182,7 +186,7 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const { url } = await start();
-  console.log('Backtest V2.8.1 · ' + url + '\n保持視窗開啟，按 Ctrl+C 停止。');
+  console.log('Backtest V2.9 · ' + url + '\n保持視窗開啟，按 Ctrl+C 停止。');
   if (!process.argv.includes('--no-open'))
     spawn(opener(), [url], { stdio: 'ignore', shell: false }).on('error', () =>
       console.log('請用瀏覽器開啟上述網址。'),

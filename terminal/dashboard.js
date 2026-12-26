@@ -28,6 +28,7 @@ const esc = (x) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 let study = null,
+  capitalStudy = null,
   validation = null,
   group = null,
   arm = 'A';
@@ -549,7 +550,19 @@ function view() {
           button('validate', '執行驗證') +
           '</div>',
       ) + '<div id="validation"></div>',
+    () =>
+      card(
+        '資金效率 · B 策略',
+        '<p>沿用本戶口的股票池及起始資金，測試至 ' +
+          r.last +
+          '。每年末及最後一天平倉，每段至少兩個交易日。八組情境各跑兩種滑點，只供研究。年息為固定假設，另有零息對照。</p><div class="strip"><label>假設現金年息（%） <input id="rate29" type="number" min="0.01" max="10" step="0.01" value="' +
+          (capitalStudy?.rate ?? 3) +
+          '"></label> ' +
+          button('capital', '比較 8 組設定') +
+          '</div>',
+      ) + '<div id="capital29"></div>',
   ][tab]();
+  if (tab === 6 && capitalStudy) showCapital29($('capital29'), capitalStudy);
   if (tab === 5 && validation) {
     $('windows28').value = validation.window;
     showValidation($('validation'), validation);
@@ -602,7 +615,11 @@ async function request(action, data = {}) {
   busy = true;
   const msg = $(action === 'create' ? 'error' : 'message');
   msg.textContent =
-    action === 'validate' ? '正在逐段測試及模擬 5,000 條路徑…' : '處理中，下載日線可能需要數分鐘…';
+    action === 'capital'
+      ? '正在比較八組資金配置及滑點…'
+      : action === 'validate'
+        ? '正在逐段測試及模擬 5,000 條路徑…'
+        : '處理中，下載日線可能需要數分鐘…';
   $('create').querySelector('.primary').disabled = true;
   try {
     const response = await fetch('/api', {
@@ -612,6 +629,15 @@ async function request(action, data = {}) {
     });
     let result = await response.json();
     if (!response.ok) throw Error(result.error);
+    if (action === 'capital') {
+      capitalStudy = result;
+      msg.textContent = '研究已完成，沒有改動模擬戶口。';
+      if (tab === 6) {
+        $('rate29').value = result.rate;
+        showCapital29($('capital29'), result);
+      }
+      return;
+    }
     if (action === 'validate') {
       validation = result;
       validation.window = data.train + ',' + data.test;
@@ -626,6 +652,7 @@ async function request(action, data = {}) {
       return;
     }
     study = null;
+    capitalStudy = null;
     validation = null;
     if (result.id !== r?.id) arm = 'A';
     group = result.portfolios ? result : null;
@@ -668,7 +695,7 @@ function exportData(type) {
   );
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'Backtest-2.8.1-' + r.last + '.' + type;
+  a.download = 'Backtest-2.9-' + r.last + '.' + type;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
@@ -717,6 +744,14 @@ document.onclick = async (e) => {
     r = preview[index];
     render();
     return;
+  }
+  if (go === 'capital') {
+    const field = $('rate29');
+    field.required = true;
+    if (!field.reportValidity()) return;
+    $('capital29').replaceChildren();
+    capitalStudy = null;
+    return request('capital', { rate: field.valueAsNumber });
   }
   if (go === 'validate') {
     const [train, test] = $('windows28').value.split(',').map(Number);
