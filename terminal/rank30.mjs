@@ -15,7 +15,7 @@ function percentiles(rows, key, output) {
     for (; i < j; i++) rows[i][output] = value;
   }
 }
-export function rank30(ranks, scans, date) {
+export function rank30(ranks, scans, date, rawTurnover = false) {
   const rows = [];
   for (const [symbol, rs] of ranks) {
     const src = scans.get(symbol),
@@ -29,7 +29,7 @@ export function rank30(ranks, scans, date) {
       high = Math.max(high, bars[j].high);
       if (j > i - 20) {
         path += Math.abs(bars[j].close - bars[j - 1].close);
-        dollars += bars[j - 1].close * bars[j - 1].volume;
+        dollars += (rawTurnover ? bars[j - 1].raw : bars[j - 1].close) * bars[j - 1].volume;
       }
     }
     const distance = 100 * (bars[i].close / high - 1);

@@ -105,3 +105,7 @@ node --test server/modules/backtest/backtest-engine.spec.ts
 
 `price_data` 预置两个合成标的：`DEMO`（上升趋势，23 笔做多）、`DEMO-DOWN`（下跌趋势，23 笔做空），
 仅用于功能测试；真实历史数据请在「数据管理」下载或 CSV 导入。
+
+## V3.1　回報來源及選股研究
+
+參閱 [離線重現步驟、資料限制及驗證方法](terminal/V31.md)。研究獨立於 A/B/C 模擬戶口。

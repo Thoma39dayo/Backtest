@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-HK"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>回報與選股研究 · Backtest V3.1</title>
+<style>
+*{box-sizing:border-box}body{--ink:#252533;--line:#dcd9d1;--accent:#514399;background:#f7f6f1;color:var(--ink);font:14px/1.65 system-ui,"PingFang HK",sans-serif;margin:0;font-variant-numeric:tabular-nums}
+main{max-width:1320px;margin:auto;padding:24px 4vw 68px}header,.row,nav{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding-bottom:12px;border-bottom:4px double var(--ink)}b{color:var(--accent)}small,.label{letter-spacing:.09em;color:#666479;font:600 12px/1.6 system-ui}
+h1,h2,h3{font-family:Georgia,"Songti TC",serif;font-weight:600;margin:0}h1{font-size:clamp(24px,3vw,38px);letter-spacing:.01em}h2{font-size:21px;margin:20px 0 9px}h3{font-size:17px}
+p{margin:8px 0;color:#565666;max-width:100ch}.note{padding:12px 16px;background:#ece9f7;border-left:3px solid var(--accent);margin-top:15px}
+button,select,input{color:var(--ink);background:#fffefb;border:1px solid #cbc7c0;border-radius:5px;padding:8px 11px;font:inherit;cursor:pointer}button:hover,select:hover{border-color:var(--accent)}nav{justify-content:flex-start;gap:4px;margin:18px 0;border-bottom:1px solid var(--line)}nav button{border:0;background:none;border-radius:0;padding:10px 16px}nav .on{box-shadow:0 -3px var(--accent) inset;color:var(--accent);font-weight:bold}
+.tiles{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:14px 0}.tile,.panel,.scroll{background:#fffefa;border:1px solid var(--line);border-radius:7px}.tile{padding:12px 14px}.tile strong{display:block;font:500 25px/1.6 Georgia,serif;font-variant-numeric:lining-nums tabular-nums}
+.panel{padding:15px 18px;margin:10px 0}.scroll{overflow:auto;max-height:540px;margin:9px 0 18px}
+table{width:100%;border-collapse:separate;border-spacing:0;white-space:nowrap;text-align:right;font-size:13px}td,th{padding:8px 12px;border-bottom:1px solid #eeece5}th{position:sticky;top:0;color:#59596a;background:#efeee9;font-weight:500;z-index:1}td:first-child,th:first-child{text-align:left}tr:hover td,.pick{background:#efecfb}.neg{color:#b43e2e}.pos{color:#107061}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+canvas{display:block;width:100%;height:245px;cursor:crosshair}#dd{height:130px}#read{min-height:26px;color:var(--accent);font-size:13px}.muted,footer{font-size:12px;color:#74717b}footer{border-top:1px solid var(--line);margin-top:22px;padding-top:12px}
+@media(max-width:950px){.tiles{grid-template-columns:repeat(3,1fr)}.grid{display:block}nav button{padding:8px 10px}}@media(max-width:560px){.tiles{grid-template-columns:repeat(2,1fr)}.tile strong{font-size:22px}header{align-items:flex-start}main{padding:16px 12px}.panel{padding:10px}nav{gap:0}td,th{padding:6px 8px}}
+</style>
+<main><header><div><small>BACKTEST &nbsp; / &nbsp; RESEARCH NOTE &nbsp; 03.1</small><h1>回報來源與選股研究</h1></div><div><b>2021 — 2024</b>　歷史重用樣本<br><small>100,000 USD　·　收市訊號，翌日開市成交</small></div></header>
+<div class="note" id="verdict"></div><nav id="nav"></nav>
+<div class="row"><div><label>策略 <select id="pick"></select></label>　<label>比較 <select id="ref"></select></label></div><small>單邊滑點 5 bp　／　壓力測試 10 bp</small></div>
+<div id="tiles" class="tiles"></div><section id="view"></section>
+<footer>研究用途　·　2018–2025 已用於開發，今次重播截至 2024 年底。沒有未見樣本結果。僅以歷史成分及可得報價模擬，缺價、退市及資料修訂會影響估算。所有百分比差額以百分點表示。沒有接駁券商。</footer>
+</main>
+<script>
+const r=/*DATA31*/null
+const $=id=>document.getElementById(id),all=Object.values(r.results),ids=Object.keys(r.results),M=(id,i=0)=>r.results[id].metrics[i]
+const tabs=['組合概覽','策略比較','回報歸因','入市訊號','離場與加倉','市況','穩健性','資料與方法']
+let page=0,group='全部',sort='cagr',horizon=20,reason='all',current=''
+function fmt(x){return x==null?'—':typeof x==='number'?x.toLocaleString('en-US',{maximumFractionDigits:2,minimumFractionDigits:Number.isInteger(x)?0:2}):x}
+const pc=x=>x==null?'—':fmt(x)+'%'
+const colour=x=>x<0?'neg':x>0?'pos':''
+const H=t=>'<h2>'+t+'</h2>',P=t=>'<p>'+t+'</p>'
+const options=(list,v)=>list.map(x=>'<option '+(x==v?'selected':'')+'>'+x+'</option>').join('')
+const table=(heads,rows)=>'<div class="scroll"><table><thead><tr>'+heads.split('|').map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr class="'+(row[0]===current?'pick':'')+'">'+row.map(x=>'<td class="'+(typeof x==='number'&&x<0?'neg':'')+'">'+fmt(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+const heat=x=>'<span style="display:block;padding:4px;background:rgba('+(x<0?'197,85,52':'29,141,109')+','+Math.min(.48,Math.abs(x)/14+.05)+')">'+fmt(x)+'</span>'
+const cfg=(list,v,code)=>'<select onchange="'+code+';draw()">'+options(list,v)+'</select>'
+const row=(id,m=M(id))=>[id,r.results[id].group,m.cagr,m.dd,m.sharpe,m.pf,m.util,m.fixed,m.excess,M(id,1).cagr,m.trades]
+const head='策略|組別|CAGR %|回撤 %|Sharpe|個股 PF|投入 %|配對 %|超額|雙倍 CAGR %|交易'
+const set=(...g)=>all.filter(x=>g.includes(x.group)).map(x=>x.id)
+const auditNames={P:'原版 P',slots:'最多 100 倉',capital:'股票上限 100%',regime:'弱市准半額',range:'橫行市全額',rs:'取消 RS 篩選',noTrim:'保留 3R 移至成本，取消減倉',ema20:'EMA20 離場',free:'零滑點',double:'雙倍滑點',strict:'同日反轉保守成交'}
+function chart(id,lines,labels,unit){
+ const el=$(id),w=el.clientWidth,h=el.clientHeight,k=window.devicePixelRatio||1
+ el.width=w*k;el.height=h*k
+ const c=el.getContext('2d');c.scale(k,k)
+ const palette=['#514399','#138376','#ae7926']
+ const top=Math.max(...lines.flat(),0),bottom=Math.min(...lines.flat(),0),n=lines[0].length
+ const X=i=>50+(w-63)*i/(n-1),Y=y=>12+(h-40)*(top-y)/(top-bottom||1)
+ function plot(mark=-1){
+ c.clearRect(0,0,w,h);c.font='11px system-ui';c.fillStyle='#74717b'
+ for(let i=0;i<=4;i++){
+ const v=bottom+(top-bottom)*i/4;c.fillText(v.toFixed(1)+unit,1,Y(v)+4);c.fillStyle='#ebe8e0';c.fillRect(49,Y(v),w-60,1);c.fillStyle='#74717b'
+ }
+ r.dates.forEach((d,i)=>{if(!i||d.slice(0,4)!==r.dates[i-1].slice(0,4))c.fillText(d.slice(0,4),X(i),h-6)})
+ for(let j=lines.length-1;j>=0;j--){c.strokeStyle=palette[j];c.lineWidth=j?1.35:1.9;c.beginPath();lines[j].forEach((v,i)=>c.lineTo(X(i),Y(v)));c.stroke()}
+ if(mark>=0){c.fillStyle='#5e5579';c.fillRect(X(mark),5,1,h-28);$('read').textContent=r.dates[mark]+'　'+labels.map((x,j)=>x+' '+fmt(lines[j][mark])+unit).join('　')}
+ }
+ plot();el.onpointermove=e=>plot(Math.max(0,Math.min(n-1,Math.round((e.offsetX-50)*(n-1)/(w-63)))))
+ el.onpointerleave=()=>plot()
+}
+function draw(){
+ const id=current=$('pick').value,ref=$('ref').value,R=r.results[id],m=M(id),cost=M(id,1),annual=m.annual
+ $('nav').innerHTML=tabs.map((v,i)=>'<button class="'+(i===page?'on':'')+'" onclick="page='+i+';draw()">'+v+'</button>').join('')
+ $('tiles').innerHTML=[['年化回報',pc(m.cagr)],['最大回撤',pc(m.dd)],['Sharpe',fmt(m.sharpe)],['平均投入',pc(m.util)],['配對超額',fmt(m.excess)+' pp'],['雙倍成本 CAGR',pc(cost.cagr)]].map(([k,v])=>'<div class="tile"><small>'+k+'</small><strong class="'+(String(v)[0]==='-'?'neg':'')+'">'+v+'</strong></div>').join('')
+ let html=''
+ if(page===0){
+ html='<div class="panel"><div class="row"><h3>累積回報及回撤　%</h3><span><b>● '+id+'</b>　<span class="pos">● '+ref+'</span>　<span style="color:#976419">● 等投入 ETF</span></span></div><div id="read">移動游標查看逐日數值</div><canvas id="eq"></canvas><canvas id="dd"></canvas></div>'
+ html+=H('每月及全年回報　%')+table('年份|1|2|3|4|5|6|7|8|9|10|11|12|全年',Object.keys(annual).map(y=>[y,...Array.from({length:12},(_,i)=>heat(R.monthly[y+'-'+String(i+1).padStart(2,'0')])),heat(annual[y])]))
+ html+=H('主要對照')+table(head,[...new Set([id,ref,'P','L','X','sectorRS','adaptive','S','D','SP','SX','Mix','Walk'])].map(i=>row(i)))
+ }
+ if(page===1){
+ html=H('逐項實驗　·　'+all.length+' 組')+'組別 '+cfg(['全部',...new Set(all.map(x=>x.group))],group,'group=this.value')+'　排序 '+cfg(['cagr','sharpe','excess','dd','pf','util'],sort,'sort=this.value')
+ html+=table(head,all.filter(x=>group==='全部'||x.group===group).sort((a,b)=>sort==='dd'?M(a.id).dd-M(b.id).dd:(M(b.id)[sort]??-999)-(M(a.id)[sort]??-999)).map(x=>row(x.id)))
+ html+=P('P 用原有綜合排名，B 用相對強度。Q 及 L 只選綜合前 30%，L 再要求日成交額至少 500 萬美元。S 為固定 60% ETF，D 為動態核心。Mix 每年初平分 SPY 和 QQQ。X 為 BE 配合持倉風險限制。H 為局部穩定性測試。')
+ html+=H('四個連續分數與原有 P 分數的相關性')+P('2018–2020 年共 '+r.trainN+' 個訊號。門檻取相關系數絕對值 0.65。保留 '+r.retain.join('、')+'。')+table('因素|P|行業代理|成交量|波幅收窄|動能質素',Object.entries(r.correlations).map(([k,v])=>[k,...Object.values(v)]))
+ }
+ if(page===2){
+ html=H('原版 V3.0 P　·　每次只改一項限制')+table('獨立測試|CAGR %|變動|回撤 %|平均投入 %|新增交易|移除交易|每筆 R|成本 $',r.legacy.map(x=>[auditNames[x.id],x.cagr,x.delta,x.dd,x.exposure,x.added,x.removed,x.evR,x.cost]))
+ html+=P('原版曾因整年缺價剔除股票，並沿用舊日線成交次序。以下 V3.1 使用每日可得報價及保守成交，兩套結果須分開解讀。')
+ html+=H('V3.1　·　資金和收益來自哪裏')+table('策略|個股毛利 $|ETF 毛利 $|現金利息 $|總成本 $|個股淨利 $|ETF 淨利 $|平均閒資 %|空倉日 %|入市風險 %|持倉風險 %',[...new Set([id,ref,'P','S','SP','D','DP','X','SX','DX'])].map(k=>{const x=M(k);return [k,x.stockGross,x.etfGross,x.cash,x.cost,x.stock,x.etf,x.idle,x.flat,x.entryRisk,x.openRisk]}))
+ html+=H('配對基準與擇時估算')+table('策略|CAGR %|等投入 ETF %|跟隨上日倉位 %|擇時差|餘差|總超額|ETF 平均投入 %',[...new Set([id,ref,'P','X','S','D','SP','DP','sectorRS'])].map(k=>{const x=M(k);return [k,x.cagr,x.fixed,x.lag,x.allocation,x.residual,x.excess,x.matchedUse]}))
+ html+=P('先用事後平均投入建立固定比例 ETF 基準，再用上一日總倉位於翌日開市調整 ETF。兩者年化差額含擇時、換手與滯後。策略減後者仍包含個股、交易時間及成本差異，無法單獨證明選股能力。')
+ html+=H('相對 P 的個股交易變動　USD')+table('策略|新增筆數|新增淨利|移除筆數|移除原淨利|共同交易變動|合計差額',r.selection.filter(x=>[id,ref,'B','Q','L','X',...set('選股')].includes(x.id)).map(x=>Object.values(x)))
+ if(r.old.length)html+=H('V3.0 封存結果')+table('策略|CAGR %|個股淨利 $|ETF 淨利 $|等投入 ETF %|超額',r.old.filter(x=>x.costBps===5).map(x=>[x.id,x.cagr,x.stock,x.etf,x.fixed,x.excess]))
+ }
+ if(page===3){
+ html=H('由訊號到成交')+table('策略|訊號|成交|轉化 %|每筆 $|平均 R|勝率 %|CAGR %|雙倍 CAGR %',['P',...set('入市')].map(k=>{const x=M(k);return [k,x.signals,x.trades,x.conversion,x.ev,x.evR,x.winRate,x.cagr,M(k,1).cagr]}))
+ html+=P('pullback 回調延續，volumeBreak 放量突破，vcp 波幅收窄突破，tight 窄幅突破，retest 回踩確認，early 初段延續。各自獨立模擬，訊號可能重疊。')
+ html+=H('前瞻評估　·　只供事後分析')+'交易日 '+cfg([5,10,20,40],horizon,'horizon=+this.value')+'　狀態 '+cfg([...new Set(r.groups.map(x=>x.status))],reason,'reason=this.value')
+ html+=table('種類|總數|可評估|回報 %|MFE %|MAE %|平均 R|第 5 日假突破 %|相對已成交差額',r.groups.filter(x=>x.n===horizon&&x.status===reason).map(x=>[x.id,x.count,x.usable,x.ret,x.mfe,x.mae,x.r,x.false5,x.spread]))
+ html+=P('假設翌日開市買入，持有至指定交易日收市，雙邊計滑點，不設止蝕。MFE 及 MAE 是期間最好及最差走勢。假突破指第 5 日收市不高於突破位。無完整後續報價的訊號列入總數，未計回報。')
+ html+=H('解除單一限制後的 CAGR 變化')+table('種類|放寬倉數|股票上限 100%|弱市半額',['P',...set('入市')].map(k=>[k,...r.opportunity.filter(x=>x.id===k).map(x=>x.delta)]))
+ }
+ if(page===4){
+ const names=['P',...set('離場'),'Guard',...set('加倉'),'X']
+ html=H('盈利回吐與捕捉')+table('策略|CAGR %|回撤 %|贏 R|輸 R|MFE R|MAE R|贏家捕捉 %|贏家回吐 R|持有日|首五贏家 $|佔毛盈利 %|加倉次數',names.map(k=>{const x=M(k);return [k,x.cagr,x.dd,x.winR,x.lossR,x.mfe,x.mae,x.winnerCapture,x.giveback,x.hold,x.top5,x.top5Pct,x.added]}))
+ html+=P('P 在 3R 減持 15% 並移止蝕至成本。BE 只移止蝕，none 取消兩項。其餘離場組保留 P 的分段安排。贏家捕捉率用盈利交易總 R 除以其 MFE 總 R。加倉組仍按首倉風險計 R，捕捉率可以超過 100%。')
+ html+=H('集中度限制及加倉對照')+table('策略|每筆初始風險 %|收市風險 %|平均投入 %|每筆 R|按累積入市風險 R|雙倍 CAGR %',['P','Guard',...set('加倉','資金').filter(x=>x!=='Guard')].map(k=>{const x=M(k);return [k,x.entryRisk,x.openRisk,x.util,x.evR,x.committedR,M(k,1).cagr]}))
+ html+=P('Guard 在入市或加倉時限制單股 15%、行業代理和高相關組別各 25%、總止蝕風險 2%。市價變動可以令持倉超出入市限制。加倉應與 Guard 比較。')
+ }
+ if(page===5){
+ html=H('市況切換及早期反彈')+table('策略|CAGR %|回撤 %|轉換次數|反彈日|反彈累加 %|封鎖日 SPY %|弱市日|弱市累加 %|反覆次數|反覆虧損 %',Object.entries(r.regimes).map(([k,x])=>[k,M(k).cagr,M(k).dd,x.flips,x.recoverN,x.recoverSum,x.blockedSpy,x.bearN,x.bearSum,x.whipsaws,x.whipsawLoss]))
+ html+=P('以昨日訊號分組，回報是每日簡單加總。反彈期要求最近十日曾處於 EMA50 弱市，現時站回 EMA20、寬度高於一半、新高多於新低、已完成突破勝率至少一半、年化波幅低於 35%。封鎖日 SPY 只量度當時未准開倉的市場走勢。反覆代表解除弱市後五日內再次轉弱。')
+ html+=H('不同核心的風險與成本')+table(head,set('核心','組合','被動').map(k=>row(k)))
+ }
+ if(page===6){
+ html=H('滾動三年校準，翌年重播')+table('研究年度|入選|當年回報 %|雙倍回報 %|回撤 %|P %|S %',r.walk.map(x=>[x.year,x.chosen,x.test[0].ret,x.test[1].ret,x.test[0].dd,M('P').annual[x.year],M('S').annual[x.year]]))
+ html+=P('只在 P、BE、Guard、X 中按過去三年雙倍滑點 Sharpe 選擇。選擇規則在重用歷史上研究，並非前瞻驗證。')
+ html+='<div class="grid">'+[0,1].map(i=>'<div>'+H((i?'雙倍':'正常')+'成本　·　CAGR %')+table('股票上限 ／ 風險|0.40%|0.50%|0.60%',[30,35,40].map(a=>[a+'%',...[40,50,60].map(b=>heat(M(a===35&&b===50?'P':'H'+a+'-'+b,i).cagr))]))+'</div>').join('')+'</div>'
+ html+=H('20 日區塊重抽　·　1,000 條路徑')+table('組別|年化 P5 %|中位 %|P95 %|虧損比例 %|回撤 P95 %|回撤逾 20% 比例|超額 P5|超額 P95',[...new Set([id,ref,'P','X','S','D','sectorRS','adaptive','Walk'])].map(k=>{const x=M(k).mc;return [k,x.p05,x.median,x.p95,x.negative,x.dd95,x.over20,x.excess05,x.excess95]}))
+ html+=P('策略和配對 ETF 一起重抽。分位數只描述已見市場路徑，未涵蓋未見危機或多重測試偏差。')
+ html+=H('逐隻剔除並重新排名')+table('策略|已成交代號數|最差時剔除|最低 CAGR %|最高 CAGR %|負回報次數',r.leave.map(x=>Object.values(x)))
+ html+=H('按原有贏家訊號逐次取消，再重跑資金分配')+table('策略|剔除筆數|CAGR %|回撤 %|雙倍 CAGR %',r.stress.map(x=>[x.id,x.n,x.metrics[0].cagr,x.metrics[0].dd,x.metrics[1].cagr]))
+ }
+ if(page===7){
+ const c=r.coverage
+ html=H('可用資料及限制')+P('歷史成分表有 '+c.members+' 個代號，'+c.missing.length+' 個在成分期沒有有效報價。離開指數的 '+c.departed+' 個代號中只有 '+c.departedQuoted+' 個有報價。未能核實全部公告時間、代號變更及退市結算。沒有使用現時基本面。')
+ html+=table('年度|成分股日|有效報價|已預熱|報價覆蓋 %',Object.entries(c.years).map(([k,v])=>[k,v.eligible,v.quoted,v.warm,100*v.quoted/v.eligible]))
+ html+=P('全期缺價代號　'+c.missing.join('、'))+H('研究口徑')
+ html+=P('V3.1 有 '+r.counts.variants+' 組主測試、'+r.counts.counterfactuals+' 組限制反事實。連同兩種成本、配對、滾動及敏感度，共 '+fmt(r.counts.runs)+' 次組合回放。另核對 V3.0 的 12 組封存結果和 11 組舊引擎測試。')
+ html+=P('報價來自歷史成分表、固定版日線及用戶提供的 SPY、QQQ。行業以滯後 50 日相關性配對 French 12 行業回報。行業資料可能事後修訂，未核實當時發布時間，只作探索。動能、波幅、成交量及行業以單一 25% 權重逐項測試。')
+ html+=P('T 日收市產生訊號，翌日開市成交。跳空穿止蝕按開市價再扣滑點，同日止蝕和目標以不利次序處理。年末收市清倉，現金零息，無佣金及稅。缺價持倉沿用上次價，恢復報價後開市退出，若年末仍缺價則全額撇銷。全部回放合計 '+r.counts.stale+' 個缺價持倉日，撇銷 '+r.counts.writes+' 次。')
+ html+=P('年化按 252 日，Sharpe 無風險利率設為零。研究目標為 CAGR 15%／25%、回撤 ≤20%、Sharpe ≥1、個股 PF ≥1.5、跑贏等投入 ETF 及雙倍成本後為正。ETF 單獨組別無個股 PF。')
+ html+=H('凍結記錄')+P('2026-12-27 後首 252 個真正未觀察交易日才可用作新驗證。S 為模擬參考，P 為獨立研究對照，不修改 A/B/C。')
+ }
+ $('view').innerHTML=html
+ if(!page){
+ const lines=[R.daily.map(a=>a[0]),r.results[ref].daily.map(a=>a[0]),R.matched],labels=[id,ref,'等投入 ETF']
+ chart('eq',lines.map(a=>a.map(x=>x/1000-100)),labels,'%')
+ chart('dd',lines.map(a=>{let hi=1e5;return a.map(x=>{hi=Math.max(hi,x);return 100*(x/hi-1)})}),labels,'%')
+ }
+}
+$('verdict').innerHTML='<b>研究決定　／　保留 P 對照，暫不採納 X</b>　X 年化 '+pc(M('X').cagr)+'，P 為 '+pc(M('P').cagr)+'。固定 ETF 核心 S 為 '+pc(M('S').cagr)+'。個股策略未能證明可持續超額回報。'
+$('pick').innerHTML=options(ids,'P');$('ref').innerHTML=options(ids,'S')
+$('pick').onchange=$('ref').onchange=draw;window.onresize=()=>{if(!page)draw()};draw()
+</script></html>

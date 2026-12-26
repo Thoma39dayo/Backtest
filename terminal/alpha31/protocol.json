@@ -1,0 +1,14 @@
+{
+ "baseline":"91f40a2ec1432b2f90077425b984656f91008dc7",
+ "history":"2018–2024 reused. Never unlock prospective data for development.",
+ "comparison":[2021,2024],
+ "reference":"P",
+ "hypothesis":"Keep 3R break-even but skip the 15% sale. Test with and without concentration caps. Do not add leverage.",
+ "candidate":"X",
+ "rollingMenu":["P","BE","Guard","X"],
+ "selection":"prior 3 calendar years, >=100 trades, highest double-cost Sharpe then lower drawdown. Annual liquidation. No tuning from evaluation results.",
+ "factors":"separate 25% tilt, then one equal tilt across factors with absolute correlation below 0.65 against P and prior retained factors on 2018-20 signals. No return-based factor fitting.",
+ "stability":"local 30/35/40% allocation and 0.4/0.5/0.6% risk only",
+ "stress":"5/10 bp per side. Circular block bootstrap, 20 sessions, 1000 paths. Exclude traded names and top 1,3,5 winners.",
+ "promotion":"No automatic promotion. Retain P as research control unless X beats P on CAGR, Sharpe and exposure-matched ETF excess with positive double-cost return and drawdown <=20%. No real execution."
+}

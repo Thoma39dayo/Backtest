@@ -75,6 +75,15 @@ export function runPortfolio(series, options) {
     (!Object.hasOwn(variants, variant) || !lab?.rules?.regime || rs || relative || market)
   )
     throw Error('Invalid V2.7 strategy');
+  const audit = options.audit31;
+  if (audit && (!options.validation28 || paper || researchInvalid()))
+    throw Error('Offline P attribution only');
+  function researchInvalid() {
+    return (
+      options.research30?.screen !== 'P' ||
+      !['noRegime', 'fullRange', 'noRS', 'slowExit'].includes(audit)
+    );
+  }
   const useRank = rs || !!(variant && variant !== 'control');
   if (
     options.excludeEntry &&
@@ -276,6 +285,8 @@ export function runPortfolio(series, options) {
       idx,
       diag,
       scan: createSignalScanner(slice, params),
+      auditExit:
+        audit === 'slowExit' ? createSignalScanner(slice, { ...params, emaFast: 20 }).emaFast : null,
       active: new Set(active),
       ends,
     });
@@ -483,7 +494,9 @@ export function runPortfolio(series, options) {
         const settlement = src.ends.get(date);
         if (settlement !== undefined) sell(p, settlement, 'settlement');
         else sell(p, p.bar.close, date === last ? 'end_of_data' : 'membership_end');
-      } else p.exit = side(p.direction) * (p.bar.close - src.scan.emaFast[src.idx.get(date)]) < 0;
+      } else
+        p.exit =
+          side(p.direction) * (p.bar.close - (src.auditExit ?? src.scan.emaFast)[src.idx.get(date)]) < 0;
     }
     const spy = scans.get('SPY'),
       si = spy?.idx.get(date);
@@ -540,6 +553,11 @@ export function runPortfolio(series, options) {
         : undefined;
       const factors = lab ? features(src, i, spy, si, lab.returns, fixed) : null;
       const decision = lab ? decide(factors, lab.rules) : null;
+      if (audit === 'noRegime' && decision.reject === 'bear') {
+        decision.reject = null;
+        decision.riskScale = 0.5;
+      }
+      if (audit === 'fullRange' && factors.state === 'range') decision.riskScale = 1;
       const order = {
         ...(lab ? { ...factors, riskScale: decision.riskScale } : {}),
         date,
@@ -574,10 +592,10 @@ export function runPortfolio(series, options) {
       } else if (variant === 'breadth' && !(breadth.pct >= 50)) {
         order.status = 'breadth';
         d.filtered++;
-      } else if (rank && (rank.score <= 0 || rank.rank > Math.ceil(rank.size / 2))) {
+      } else if (audit !== 'noRS' && rank && (rank.score <= 0 || rank.rank > Math.ceil(rank.size / 2))) {
         order.status = 'rs';
         d.filtered++;
-      } else if (reason) {
+      } else if (reason && !(audit === 'noRS' && reason === 'rs')) {
         order.status = reason;
         d.filtered++;
       } else if (src.ends.has(date)) order.status = 'no_next_session';
