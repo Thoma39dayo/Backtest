@@ -167,8 +167,45 @@ function showValidation(host, study) {
         pct(Math.max(...coverage)) +
         '。缺價或不合規代號按該段剔除，移除公告日未核實，仍有前視及倖存者偏差。'
       : '固定股票池有選股及倖存者偏差。';
+    const scenarios = key === 'B' && study.sensitivity;
+    const sensitivity = scenarios
+      ? panel(
+          'B 組 · 錯過交易後重新回測',
+          '<p>事後按原組合的單筆淨盈虧挑選訊號，重新計算可用倉位、資金及後續成交。這些情境不能用來預測哪筆交易應跳過。</p>' +
+            table(
+              '情境 累計回報 最大回撤 交易 新增 消失 權益差額（USD）',
+              scenarios.map((x) =>
+                row(
+                  [
+                    label(x.name),
+                    signed(x.summary.returnPct),
+                    pct(x.summary.dd),
+                    x.summary.count,
+                    x.added,
+                    x.removed,
+                    signed(x.delta, false),
+                  ],
+                  x.code === 'original' ? 'focus' : '',
+                ),
+              ),
+            ) +
+            scenarios
+              .slice(1)
+              .map((x) => {
+                const c = x.changes;
+                const list = (xs, kind) =>
+                  xs.map((t) => row([kind, label(t.signal), signed(t.pnl, false)]));
+                return `<details><summary>${label(x.name)}　·　${x.targets.map(label).join('、') || '無符合訊號'}</summary>
+       <p>訊號按股票及收市日期配對。新增損益 ${signed(c.replacement, false)}，減去消失交易原有損益 ${signed(c.foregone, false)}，再加共同交易的損益變動 ${signed(c.common, false)}，合共相差 ${signed(x.delta, false)} 美元。共同交易差額包括四捨五入。</p>
+       ${table('變動 股票／訊號日期 淨盈虧（USD）', [...list(c.missing, '消失'), ...list(c.extra, '新增')])}</details>`;
+              })
+              .join('') +
+            '<p>展開情境查看交易。全期停買只限制新入市，仍保留股票計算排名及市場寬度。下方其他圖表沿用原組合。</p>',
+        )
+      : '';
     host.innerHTML = `<section class="v28">
  ${panel('四組策略 · ' + folds.length + ' 段測試', '<p>' + (study.type === 'demo' ? 'Synthetic Data — For Functional Testing Only　' : '') + from + ' 至 ' + to + '　｜　起始 $' + format(capital, 0) + '　｜　SPY 全額持有 ' + signed(s.spy) + '　｜　' + s.days + ' 個交易日' + (study.unscored ? '，餘下 ' + study.unscored + ' 日不足一段，已排除。' : '') + '</p>' + overview + '<p class="legend">按策略名稱切換下方分析。A、B、C 沿用固定參數。D 每段只用之前的訓練數據揀選雙策略參數。</p>', '<button class="save28">匯出驗證 JSON</button>')}
+ ${sensitivity}
  <div class="pane">${panel(key + '　' + a.name + ' · 累計回報', drawPlot(a.curve), '<b>' + signed(s.returnPct) + '</b>')}
  ${panel('驗收條件', gates.map(([t, v], i) => `<div class="limits"><span>${t}</span><b class="${a.gates[i] ? 'good' : 'bad'}">${v} ${a.gates[i] ? '✓' : '×'}</b></div>`).join('') + '<p>這些門檻用來檢查研究結果。達標亦不代表實盤可以重現。</p>', '<span class="badge">' + a.gates.filter(Boolean).length + ' / 6</span>')}</div>
  <div class="pane equal">

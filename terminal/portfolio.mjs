@@ -74,6 +74,11 @@ export function runPortfolio(series, options) {
   )
     throw Error('Invalid V2.7 strategy');
   const useRank = rs || !!(variant && variant !== 'control');
+  if (
+    options.excludeEntry &&
+    (!options.validation28 || paper || typeof options.excludeEntry !== 'function')
+  )
+    throw Error('Entry exclusions are for offline validation only');
   const params = { ...defaults, ...options.strategy };
   if (paper && (!lab || Object.keys(universe).length || rs || market || relative))
     throw Error('Paper mode requires fixed long-only lab settings');
@@ -347,6 +352,11 @@ export function runPortfolio(series, options) {
         reject('invalid_gap');
         continue;
       }
+      // Stress only. Leave the ticker in the RS ranking and breadth denominator.
+      if (options.excludeEntry?.(symbol, order.date)) {
+        reject('stress_skip');
+        continue;
+      }
       if (positions.size >= slots) {
         reject('slots');
         continue;
@@ -586,7 +596,7 @@ export function runPortfolio(series, options) {
   const sd = Math.sqrt(returns.reduce((s, x) => s + (x - mean) ** 2, 0) / (returns.length - 1));
   return {
     ...(paper ? { paper: paperAccount() } : {}),
-    engineVersion: options.validation28 ? '2.8' : variant || paper ? '2.7' : lab ? '2.5' : '2.4',
+    engineVersion: options.validation28 ? '2.8.1' : variant || paper ? '2.7' : lab ? '2.5' : '2.4',
     ...(variant ? { variant } : {}),
     ...(lab ? { rules: lab.rules } : {}),
     execution: {

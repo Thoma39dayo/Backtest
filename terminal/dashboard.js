@@ -475,6 +475,9 @@ function render() {
   view();
 }
 function view() {
+  const tracker = $('tracking');
+  if (group?.tracking && tab === 0) showTracking(tracker, group.tracking, true);
+  else tracker.replaceChildren();
   const p = r.paper,
     s = r.summary;
   $('tag').textContent = $('tag').textContent.replace(/\d{4}-\d\d-\d\d/, r.last);
@@ -665,7 +668,7 @@ function exportData(type) {
   );
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'Backtest-2.8-' + r.last + '.' + type;
+  a.download = 'Backtest-2.8.1-' + r.last + '.' + type;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
@@ -679,7 +682,7 @@ document.querySelectorAll('nav button').forEach(
     }),
 );
 function armView(id) {
-  const { portfolios, ...meta } = group;
+  const { portfolios, tracking, ...meta } = group;
   return { ...portfolios[id], ...meta };
 }
 document.onclick = async (e) => {

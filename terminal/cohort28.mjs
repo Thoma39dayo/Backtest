@@ -1,5 +1,6 @@
 import { checkDate, checksum } from './portfolio.mjs';
 import { createBook, review } from './paper.mjs';
+import { track28 } from './track28.mjs';
 import { arms, strategies28 } from './walk28.mjs';
 
 export function seed28(rows, date, skipped = []) {
@@ -44,7 +45,7 @@ export function groupReview(book) {
   const portfolios = {};
   for (const [id, preset] of Object.entries(arms)) {
     const r = review({ ...book, preset, rules: { regime: true, volume: false, dynamic: false } });
-    r.audit.engineVersion = '2.8';
+    r.audit.engineVersion = '2.8.1';
     r.audit.seed = book.digest;
     r.audit.arm = id;
     r.audit.label = strategies28[id];
@@ -56,5 +57,5 @@ export function groupReview(book) {
       throw Error('A/B/C input mismatch');
     portfolios[id] = r;
   }
-  return { portfolios };
+  return { portfolios, tracking: track28(portfolios) };
 }

@@ -191,7 +191,8 @@ export function analyse28(raw, { paths = 5000, seed = 2801 } = {}) {
     };
   }
   return {
-    version: '2.8',
+    version: '2.8.1',
+    sensitivity: raw.sensitivity,
     protocol: {
       variantA: 'control',
       variantB: 'dual',

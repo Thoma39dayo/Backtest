@@ -60,7 +60,7 @@ function validatePlan(folds) {
     prior = test.to;
   }
 }
-function run(data, window, capital, variant, params, slippagePct) {
+export function runWindow(data, window, capital, variant, params, slippagePct, excludeEntry) {
   return runPortfolio(data.series, {
     ...window,
     capital,
@@ -72,6 +72,7 @@ function run(data, window, capital, variant, params, slippagePct) {
     strategy: { ...relaxed, ...params },
     costs: { slippagePct },
     validation28: true,
+    excludeEntry,
   });
 }
 function source(result, data) {
@@ -90,14 +91,14 @@ function source(result, data) {
 function trainFold(data, dates, capital) {
   let audit;
   const scores = grid.map((params) => {
-    const r = run(data, dates, capital, 'dual', params, 0.05);
+    const r = runWindow(data, dates, capital, 'dual', params, 0.05);
     audit ??= source(r, data);
     const { sharpe, count, returnPct, maxDrawdownPct } = r.summary;
     return { ...params, sharpe, count, returnPct, maxDrawdownPct };
   });
   return { audit, scores, choice: choose28(scores) };
 }
-function sample(result) {
+export function sample(result) {
   if (!result.accounting.reconciled || result.curve.at(-1).positions)
     throw Error('Unreconciled validation period');
   const entries = new Map(
@@ -153,7 +154,7 @@ export async function walk28(
     for (const id of Object.keys(strategies28)) {
       const pair = [];
       for (const [j, slip] of [0.05, 0.1].entries()) {
-        const r = run(
+        const r = runWindow(
           data,
           test,
           balances[id][j],
@@ -176,5 +177,5 @@ export async function walk28(
     out.push(fold);
     await checkpoint(fold, index);
   }
-  return { version: '2.8', capital, folds: out };
+  return { version: '2.8.1', capital, folds: out };
 }

@@ -72,7 +72,7 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
       ],
     ]),
   );
-  for (const path of ['validation-ui.js', 'validation.css'])
+  for (const path of ['validation-ui.js', 'tracking-ui.js', 'validation.css'])
     assets.set('/' + path, [
       path.endsWith('js') ? 'text/javascript' : 'text/css',
       readFileSync(new URL(path, import.meta.url)),
@@ -182,7 +182,7 @@ export async function start({ folder = root, port = 8765, clock = completed, fet
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const { url } = await start();
-  console.log('Backtest V2.8 · ' + url + '\n保持視窗開啟，按 Ctrl+C 停止。');
+  console.log('Backtest V2.8.1 · ' + url + '\n保持視窗開啟，按 Ctrl+C 停止。');
   if (!process.argv.includes('--no-open'))
     spawn(opener(), [url], { stdio: 'ignore', shell: false }).on('error', () =>
       console.log('請用瀏覽器開啟上述網址。'),

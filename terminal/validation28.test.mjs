@@ -136,6 +136,10 @@ test('same price stream and independent ledgers for A/B/C, stale or failed refre
   assert.equal(next.portfolios.A.paper.holdings.length, 0);
   assert.equal(next.portfolios.B.trades[0].reason, 'stop_loss');
   assert.equal(next.portfolios.B.trades[0].entryDate, days[61]);
+  assert.equal(base.tracking.rows[0].B.status, 'pending');
+  assert.equal(next.tracking.days[1].B.entries, 1);
+  assert.equal(next.tracking.days[1].B.exits, 1);
+  assert.equal(next.tracking.rows.find((x) => x.date === days[60]).B.status, 'filled');
   assert.ok(next.portfolios.B.summary.finalEquity < next.portfolios.A.summary.finalEquity);
   assert.deepEqual(next.portfolios.A.audit.sources, next.portfolios.C.audit.sources);
   assert.equal((await api(action)).status, 409);

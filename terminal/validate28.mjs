@@ -2,6 +2,7 @@ import { readFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readPrices } from './data.mjs';
 import { panel } from './breadth.mjs';
+import { resilience28 } from './resilience28.mjs';
 import { calendarFolds, walk28 } from './walk28.mjs';
 import { finish28 } from './report28.mjs';
 import { showReport } from './platform.mjs';
@@ -34,5 +35,6 @@ const raw = await walk28(calendarFolds(), load, {
 });
 raw.type = wide ? 'historical' : 'fixed';
 raw.metadata = wide ? { SPY: metadata.SPY } : metadata;
+raw.sensitivity = await resilience28(raw, load, console.log);
 const report = await finish28(raw, dir);
 showReport(report, args.includes('--open'));
