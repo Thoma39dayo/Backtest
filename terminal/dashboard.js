@@ -28,6 +28,7 @@ const esc = (x) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 let study = null,
+  selectionStudy = null,
   capitalStudy = null,
   validation = null,
   group = null,
@@ -561,7 +562,18 @@ function view() {
           button('capital', '比較 8 組設定') +
           '</div>',
       ) + '<div id="capital29"></div>',
+    () =>
+      card(
+        'V3.0 · 選股與核心組合',
+        '<p>日線截至 ' +
+          r.last +
+          '。掃描只使用該日收市前已知的數據。回測會比較原版、新排名、ETF 核心及混合組合。每段至少兩日，日線不足時只展示選股。研究不影響模擬持倉。</p><div class="row">' +
+          button('scan30', '只掃描股票') +
+          button('selection', '執行完整比較') +
+          '</div>',
+      ) + '<div id="selection30"></div>',
   ][tab]();
+  if (tab === 7 && selectionStudy) showSelection30($('selection30'), selectionStudy);
   if (tab === 6 && capitalStudy) showCapital29($('capital29'), capitalStudy);
   if (tab === 5 && validation) {
     $('windows28').value = validation.window;
@@ -615,11 +627,13 @@ async function request(action, data = {}) {
   busy = true;
   const msg = $(action === 'create' ? 'error' : 'message');
   msg.textContent =
-    action === 'capital'
-      ? '正在比較八組資金配置及滑點…'
-      : action === 'validate'
-        ? '正在逐段測試及模擬 5,000 條路徑…'
-        : '處理中，下載日線可能需要數分鐘…';
+    action === 'selection' || action === 'scan30'
+      ? '正在計算選股排名及對照結果…'
+      : action === 'capital'
+        ? '正在比較八組資金配置及滑點…'
+        : action === 'validate'
+          ? '正在逐段測試及模擬 5,000 條路徑…'
+          : '處理中，下載日線可能需要數分鐘…';
   $('create').querySelector('.primary').disabled = true;
   try {
     const response = await fetch('/api', {
@@ -629,6 +643,12 @@ async function request(action, data = {}) {
     });
     let result = await response.json();
     if (!response.ok) throw Error(result.error);
+    if (action === 'selection' || action === 'scan30') {
+      selectionStudy = result;
+      msg.textContent = '研究已儲存，模擬戶口維持不變。';
+      if (tab === 7) showSelection30($('selection30'), result);
+      return;
+    }
     if (action === 'capital') {
       capitalStudy = result;
       msg.textContent = '研究已完成，沒有改動模擬戶口。';
@@ -652,6 +672,7 @@ async function request(action, data = {}) {
       return;
     }
     study = null;
+    selectionStudy = null;
     capitalStudy = null;
     validation = null;
     if (result.id !== r?.id) arm = 'A';
@@ -695,7 +716,7 @@ function exportData(type) {
   );
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'Backtest-2.9-' + r.last + '.' + type;
+  a.download = 'Backtest-3.0-' + r.last + '.' + type;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
@@ -744,6 +765,11 @@ document.onclick = async (e) => {
     r = preview[index];
     render();
     return;
+  }
+  if (go === 'selection' || go === 'scan30') {
+    selectionStudy = null;
+    $('selection30').replaceChildren();
+    return request(go);
   }
   if (go === 'capital') {
     const field = $('rate29');

@@ -20,6 +20,7 @@ if (dates.length === 1)
 const snapshots = dates.map((cursor) => review({ ...book, cursor }));
 const read = (ext) => readFileSync(new URL('dashboard.' + ext, import.meta.url), 'utf8');
 const html = read('html')
+  .replace('<script src="/selection-ui.js"></script>', '')
   .replace('<script src="/capital-ui.js"></script>', '')
   .replace('<script src="/tracking-ui.js"></script>', '')
   .replace('<script src="/validation-ui.js"></script>', '')

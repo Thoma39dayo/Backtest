@@ -1,0 +1,135 @@
+{
+  "audits": [
+    {
+      "from": "2018-01-02",
+      "to": "2018-12-31",
+      "hash": "64beb0efccd42da917d6f564ff73f9efa6006bb1673b561ebad2a803806de3a9",
+      "coverage": {
+        "requested": 532,
+        "included": 447,
+        "expectedDays": 126751,
+        "coveredDays": 108895,
+        "readyDays": 108895,
+        "pct": 85.91,
+        "min": 427,
+        "max": 442,
+        "average": 433.84
+      }
+    },
+    {
+      "from": "2019-01-02",
+      "to": "2019-12-31",
+      "hash": "4f692ce6db6eb5b38cbe5d5c9c89b34838040ea3a32409ce667b1680947ccef9",
+      "coverage": {
+        "requested": 535,
+        "included": 467,
+        "expectedDays": 127262,
+        "coveredDays": 112524,
+        "readyDays": 112436,
+        "pct": 88.42,
+        "min": 442,
+        "max": 455,
+        "average": 446.17
+      }
+    },
+    {
+      "from": "2020-01-02",
+      "to": "2020-12-31",
+      "hash": "38a62caf2493d758022cfd447d5b2d0e0084ae638e72c467165c1245e80c5e80",
+      "coverage": {
+        "requested": 524,
+        "included": 475,
+        "expectedDays": 127768,
+        "coveredDays": 117149,
+        "readyDays": 117029,
+        "pct": 91.69,
+        "min": 457,
+        "max": 467,
+        "average": 462.57
+      }
+    }
+  ],
+  "scores": [
+    {
+      "id": "B",
+      "finalEquity": 102713.91,
+      "returnPct": 2.71,
+      "cagr": 0.9,
+      "dd": 11.19,
+      "sharpe": 0.15,
+      "pf": 1.05,
+      "count": 318,
+      "win": 27.36,
+      "exposure": 18.48,
+      "cash": 81.52,
+      "flat": 211,
+      "days": 756,
+      "costs": 5610.12,
+      "ambiguous": 7,
+      "matched": 7.44,
+      "matchedDD": 4.68,
+      "spy": 47.13
+    },
+    {
+      "id": "P",
+      "finalEquity": 114110.66,
+      "returnPct": 14.11,
+      "cagr": 4.5,
+      "dd": 7.9,
+      "sharpe": 0.58,
+      "pf": 1.26,
+      "count": 303,
+      "win": 27.39,
+      "exposure": 18.82,
+      "cash": 81.18,
+      "flat": 208,
+      "days": 756,
+      "costs": 5305.22,
+      "ambiguous": 5,
+      "matched": 8.43,
+      "matchedDD": 4.77,
+      "spy": 47.13
+    },
+    {
+      "id": "Q",
+      "finalEquity": 117121.84,
+      "returnPct": 17.12,
+      "cagr": 5.41,
+      "dd": 8.07,
+      "sharpe": 0.69,
+      "pf": 1.33,
+      "count": 289,
+      "win": 26.64,
+      "exposure": 18.35,
+      "cash": 81.65,
+      "flat": 222,
+      "days": 756,
+      "costs": 5097.65,
+      "ambiguous": 5,
+      "matched": 8.24,
+      "matchedDD": 4.77,
+      "spy": 47.13
+    },
+    {
+      "id": "L",
+      "finalEquity": 117121.84,
+      "returnPct": 17.12,
+      "cagr": 5.41,
+      "dd": 8.07,
+      "sharpe": 0.69,
+      "pf": 1.33,
+      "count": 289,
+      "win": 26.64,
+      "exposure": 18.35,
+      "cash": 81.65,
+      "flat": 222,
+      "days": 756,
+      "costs": 5097.65,
+      "ambiguous": 5,
+      "matched": 8.24,
+      "matchedDD": 4.77,
+      "spy": 47.13
+    }
+  ],
+  "selected": "L"
+}

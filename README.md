@@ -1,5 +1,9 @@
 # Martin Luk 策略回测与回归测试平台
 
+## V3.0 選股及核心組合
+
+使用 Node.js 24 執行 `node terminal/dashboard.mjs`，選擇「V3 選股」。可掃描收市排名及篩選原因，或比較原有相對強度、綜合排序、額外篩選和 SPY／QQQ 核心組合。研究與原有三戶模擬分開。[使用說明、校準及限制](terminal/V30.md)
+
 ## V2.9 資金效率
 
 用 Node.js 24 執行 `node terminal/dashboard.mjs`，在「資金效率」選擇假設現金年息，按「比較 8 組設定」。比較 B 策略的強市倉位上限、入市過濾及現金利息，包含逐年結果、同倉位 SPY 參考、雙倍滑點、每日 CSV 及完整 JSON。研究不會改動三戶模擬。[使用方法及限制](terminal/V29.md)
