@@ -16,8 +16,18 @@ def verify(root):
         usecols=keys + ["date", "nav", "return", "exposure", "dd", "costs", "cashInterest"],
     )
     assert not data.duplicated(keys + ["date"]).any()
+    sleeves = pd.read_csv(root / "martin.csv").set_index(keys)
+    verified_sleeves = 0
     n = 0
     for key, g in data.groupby(keys, sort=False):
+        if key[0].startswith("Sleeve_"):
+            row = sleeves.loc[(key[0].removeprefix("Sleeve_"), key[1])]
+            nav = g.nav.to_numpy()
+            assert g.date.is_monotonic_increasing and (nav > 0).all()
+            np.testing.assert_allclose(nav / np.r_[1e5, nav[:-1]] - 1, g["return"], atol=1e-10)
+            assert abs(100 * ((nav[-1] / 1e5) ** (252 / len(nav)) - 1) - row.CAGR) < 1e-6
+            verified_sleeves += 1
+            continue
         row = runs.loc[key]
         assert (
             g.date.is_monotonic_increasing
@@ -43,6 +53,7 @@ def verify(root):
             rtol=1e-8,
         )
         n += 1
+    assert verified_sleeves == len(sleeves)
     assert n == len(runs)
     pieces = []
     for g in pd.read_csv(root / "trades.csv.gz", chunksize=150000):
@@ -77,7 +88,9 @@ def verify(root):
     print(
         "PASS",
         n,
-        "paths,",
+        "paths +",
+        verified_sleeves,
+        "sleeves,",
         len(data),
         "daily records,",
         int(fills.orders.sum()),
