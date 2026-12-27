@@ -1,0 +1,34 @@
+{
+  "version": "3.4",
+  "paperOnly": true,
+  "sessions": 252,
+  "checkpoints": [
+    63,
+    126,
+    189,
+    252
+  ],
+  "after": "2026-12-27",
+  "accounts": [
+    "S",
+    "P",
+    "M35",
+    "B",
+    "SPY",
+    "QQQ",
+    "ETFtrend"
+  ],
+  "newQualifiers": [],
+  "automation": "local watch only; not running",
+  "notional": 100000,
+  "scales": [
+    1,
+    2
+  ],
+  "sources": {
+    "../alpha31/freeze.json": "1e55ef81d883b0b707f0dcdc37f851aef80e98439db1b0e4523e71ffe4832e96",
+    "../robust33/forward.json": "7695c84afe5c3343776a866e916e79302d99f3108208da573fbd34acd3c0a58a",
+    "protocol.json": "79cc6fc5bed26ecc513d9afadba2d7c2aa5e8a9e09e4874b6bc6b56fe00307bd",
+    "forward.py": "aa3b3ba66b0cd1e4334c8986015b965c583028fb26063daaca6a18a26944fc20"
+  }
+}
