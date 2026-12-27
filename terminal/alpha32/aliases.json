@@ -1,0 +1,26 @@
+[
+  {
+    "old": "ABC",
+    "now": "COR",
+    "date": "2023-08-30",
+    "source": "https://investor.cencora.com/news/news-details/2023/AmerisourceBergen-becomes-Cencora-in-alignment-with-the-companys-growing-global-footprint-and-central-role-in-pharmaceutical-access-and-care/default.aspx"
+  },
+  {
+    "old": "ANTM",
+    "now": "ELV",
+    "date": "2022-06-28",
+    "source": "https://ir.elevancehealth.com/resources/faqs-corporate-actions/default.aspx?s2=N106196034_1683417608784779021"
+  },
+  {
+    "old": "BLL",
+    "now": "BALL",
+    "date": "2022-05-10",
+    "source": "https://www.ball.com/our-company/ball-stories/ticker-symbol-changed-to-ball"
+  },
+  {
+    "old": "RE",
+    "now": "EG",
+    "date": "2023-07-10",
+    "source": "https://investors.everestglobal.com/news/news-details/2023/Everest-Re-Group-to-Hold-Second-Quarter-2023-Earnings-Conference-Call-on-Thursday-July-27-2023/default.aspx"
+  }
+]
