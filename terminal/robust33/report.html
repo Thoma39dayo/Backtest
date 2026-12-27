@@ -1,0 +1,179 @@
+<!doctype html><html lang="zh-HK"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V3.3 | 動量策略研究</title><style>
+/*THEME*/
+*{box-sizing:border-box}body{margin:auto;max-width:1450px;color:var(--foreground);background:var(--background);padding:20px 3%;font:14px/1.65 var(--font-sans)}.font-display,h1,h2{font-family:var(--font-serif);margin:0}h1{font-size:28px}h2{font-size:19px}b{font-weight:650}.line,nav,.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.line{justify-content:space-between}.paper-rule{border-bottom:4px double var(--border);padding-bottom:14px}nav{margin:6px 0 14px;gap:0;border-bottom:1px solid var(--border)}button,select,input{font:inherit;font-size:13px;color:inherit;padding:7px 10px;cursor:pointer;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);max-width:100%}nav button{border:0;border-radius:0;background:none;border-bottom:3px solid transparent;padding:12px 16px;font-size:14px}button:hover,select:hover,input:hover{color:var(--primary);border-color:var(--primary)}nav button.on,.on{color:var(--primary);border-color:var(--primary);background:var(--accent)}.tnum,td,strong,#hover{font-family:var(--font-mono);font-variant-numeric:tabular-nums}label,small,.hint,footer{color:var(--muted-foreground);font-size:12px}label{display:grid;gap:2px}select,input{color:var(--foreground)}.controls{align-items:flex-end;margin:12px 0}.purple{color:var(--primary)}section,.stats{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin:14px 0;transition:border-color .2s}section:hover{border-color:var(--muted-foreground)}.stats{display:grid;grid-template-columns:repeat(6,1fr);padding:14px 0}.stats div{padding:0 16px;border-right:1px solid var(--border)}.stats div:last-child{border:0}strong{display:block;font-size:23px;line-height:1.55}.wide{overflow:auto;max-height:555px}table{border-collapse:separate;border-spacing:0;width:100%;white-space:nowrap;text-align:right;font-size:13px;margin:8px 0}th,td{padding:7px 10px;border-bottom:1px solid var(--border)}th{position:sticky;top:0;background:var(--muted);z-index:1;font-weight:500}td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:var(--card)}th:first-child{background:var(--muted);z-index:2}tr:hover td{background:var(--accent)}tr[data-id]{cursor:pointer}tr.active td{color:var(--primary);background:var(--accent)}.gain{color:var(--status-gain)}.loss{color:var(--status-loss)}canvas{width:100%;height:320px;display:block;touch-action:pan-y}.mini{height:180px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}.cols>*{min-width:0;margin:0}.note{border-left:3px solid var(--primary);padding:8px 14px;background:var(--accent);margin:12px 0}.flag{font-size:12px;padding:4px 10px;color:var(--primary);background:var(--accent);border-radius:var(--radius)}.legend{font-size:13px;display:flex;gap:16px;flex-wrap:wrap}#hover{min-height:25px;font-size:12px}footer{padding:14px 0}#wait{padding:28px 0}p{margin:8px 0}#mc{height:175px}
+@media(max-width:880px){.cols{display:block}.cols>*{margin-bottom:12px}.stats{grid-template-columns:repeat(3,1fr);gap:10px 0}.stats div{padding:0 9px}strong{font-size:18px}nav button{padding:9px}canvas{height:250px}section{padding:12px}}
+@media(max-width:530px){h1{font-size:22px}.stats{grid-template-columns:repeat(2,1fr)}.controls{gap:6px}label{max-width:100%}button,input,select{padding:6px}body{padding-top:12px}.wide{max-height:410px}}
+</style>
+<header class="line paper-rule"><div><small class="purple tnum">BACKTEST　/　RESEARCH　V3.3</small><h1>動量策略與組合風險</h1></div><div><span class="flag">歷史開發樣本</span>　<span class="tnum">USD 100,000</span></div></header>
+<nav id="tabs"></nav><div id="filters">
+<div class="controls"><label>股票池<select id="univ"><option value="">全部</option><option value="SP">S&amp;P 歷史成分及組合</option><option value="NDX">Nasdaq-100 歷史成分</option><option value="Long">ETF 長期</option><option value="Bridge">2021–24 對賬</option></select></label><label>設定<select id="family"><option value="">全部</option><option>資金比例</option><option>多策略</option><option>因子</option><option>風控</option><option>基準</option></select></label><label>策略<select id="pick"></select></label><label>成交假設<select id="cost"><option value="base">標準</option><option value="free">零成本</option><option value="double">雙倍</option><option value="triple">三倍</option><option value="delay">延遲一天</option></select></label><label>指數市況<select id="state"><option value="">全部</option><option value="bull">均線上</option><option value="mixed">分歧</option><option value="bear">均線下</option></select></label></div>
+<div class="line"><div class="controls"><input type="date" id="start" aria-label="開始"> 至 <input type="date" id="end" aria-label="結束"><button id="all">全期</button></div><div><button id="csv">匯出 CSV</button> <button id="json">匯出 JSON</button></div></div></div>
+<div id="desc" class="hint"></div><main id="panel"><div id="wait">正在讀取每日回報…</div></main>
+<footer class="paper-rule">V3.3　·　歷史回放只供研究。按日線收市訊號於下一交易日開市成交。年度未完時按實際涵蓋日數計算。數據並非未見樣本。</footer>
+<script>
+const db=/*PAYLOAD*/;
+const $=id=>document.getElementById(id),num=(x,d=2)=>x==null||!Number.isFinite(x)?'—':x.toFixed(d),pct=x=>num(x)+(Number.isFinite(x)?'%':''),val=(x,s='')=>x==null?'—':'<span class="'+(x>=0?'gain':'loss')+'">'+num(x)+s+'</span>';
+const box=(t,s)=>'<section><h2>'+t+'</h2>'+s+'</section>',hint=t=>'<p class="hint">'+t+'</p>',note=t=>'<p class="note">'+t+'</p>',mini=(t,a,b='')=>'<div><small>'+t+'</small><strong>'+a+'</strong><small>'+b+'</small></div>';
+function table(cols,data,ids=[]){return '<div class="wide"><table><thead><tr>'+cols.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+data.map((a,i)=>'<tr '+(ids[i]?'data-id="'+ids[i]+'" class="'+(ids[i]===$('pick').value?'active':'')+'"':'')+'>'+a.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'}
+const heat=x=>x==null?'—':'<span style="display:block;padding:4px;background:color-mix(in srgb,var(--status-'+(x>=0?'gain':'loss')+') '+Math.min(65,Math.abs(x)*4+3)+'%, transparent)">'+num(x,1)+'</span>';
+const controls=['spyTrend','qqqTrend','breadth','drawdown','strength','correlation','regime','joint','reentry','reversal','vol8','vol10','vol12','vol15','vol18','sectorCap','clusterCap'];
+const title={M35:'M35 · 月度十股 35%',M100:'M100 · 月度十股全倉',M65:'M65 · 月度十股 65%',B:'B · 趨勢 60% ＋ 動量 40%',D:'D · 四策略',E:'E · 等風險',F:'F · 動態組合',ETFtrend:'ETFtrend · 雙指數趨勢',Mix:'Mix · 各半 ETF',Bills:'Bills · 國庫券代理',NDX35:'NDX35 · 納指十股 35%'};
+const ident=x=>title[x]||x;
+const uni=k=>k.startsWith('Long_')?'Long':k.startsWith('Bridge_')?'Bridge':k.startsWith('NDX')?'NDX':'SP';
+const family=k=>/^M\d+$/.test(k)?'資金比例':/^[BCDEF](_|$)/.test(k)?'多策略':/^(Tilt_|F_|Blend)/.test(k)?'因子':controls.includes(k)?'風控':['SPY','QQQ','Mix','Bills'].includes(k)?'基準':'其他';
+const rows=db.comparison.filter(x=>!x.model.startsWith('Match_')),find=k=>db.comparison.find(x=>x.model===k);
+let mode=0,metric=0,curves=[],visible=[],revision=0,exportData=[],selectedRows=[],cache={};
+const sum=a=>a.reduce((s,x)=>s+x,0),avg=a=>sum(a)/a.length,sd=a=>Math.sqrt(Math.max(0,sum(a.map(x=>x*x))-a.length*avg(a)**2)/(a.length-1)),prod=a=>a.reduce((v,r)=>v*(1+r),1);
+const actions=['組合比較','回報日曆','風險與成本','因子研究','組合分散','驗證','V3.2 對賬','數據與前向'];
+$('tabs').innerHTML=actions.map((t,i)=>'<button onclick="tab('+i+')">'+t+'</button>').join('');
+function tab(i){mode=i;[...$('tabs').children].forEach((b,j)=>b.classList.toggle('on',j===i));render()}
+function choices(){
+ selectedRows=rows.filter(x=>(!$('univ').value||uni(x.model)===$('univ').value)&&(!$('family').value||family(x.model)===$('family').value));
+ if(!selectedRows.length){$('family').value='';return choices()}
+ const prior=$('pick').value||'M35';
+ $('pick').innerHTML=selectedRows.map(x=>'<option value="'+x.model+'">'+ident(x.model)+'</option>').join('');
+ if(selectedRows.some(x=>x.model===prior))$('pick').value=prior;
+ resetDates()
+}
+function resetDates(){let x=find($('pick').value);$('start').value=x.start;$('end').value=x.end}
+async function extract(key){
+ if(cache[key])return cache[key];const p=db.paths[key];if(!p)return null;
+ const stream=new Blob([Uint8Array.from(atob(p[1]),x=>x.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'));
+ const raw=new Int32Array(await new Response(stream).arrayBuffer());
+ return cache[key]={start:p[0],raw}
+}
+function filter(a,indices){
+ let list=[],ex=[],nav=1,peak=1,dd=0,path=[],under=[],invest=[];
+ for(const t of indices){
+ const i=2*(t-a.start);if(i<0||i>=a.raw.length)return null;
+ const r=a.raw[i]/1e8;list.push(r);ex.push(r-db.rf[t]);nav*=1+r;peak=Math.max(peak,nav);dd=Math.max(dd,1-nav/peak);path.push(nav*100);under.push((nav/peak-1)*100);invest.push(a.raw[i+1]/1000)
+ }
+ return {list,ex,path,under,invest,CAGR:100*(nav**(252/list.length)-1),dd:100*dd,sharpe:sd(ex)>1e-9?Math.sqrt(252)*avg(ex)/sd(ex):null,util:avg(invest),total:(nav-1)*100}
+}
+function rolling(v,base,metric){
+ if(metric<2)return metric===1?v.path.map(Math.log):v.path;
+ if(metric===2)return v.under;if(metric===3)return v.invest;
+ let n=metric===6?63:metric===7?756:252;
+ return v.list.map((_,i)=>{
+ if(i<n-1)return null;
+ const r=v.list.slice(i-n+1,i+1);
+ if(metric===4){let x=v.ex.slice(i-n+1,i+1);return sd(x)>1e-10?avg(x)/sd(x)*Math.sqrt(252):null}
+ if(metric===6){let b=base.list.slice(i-n+1,i+1),m=avg(b);return sum(b.map((x,j)=>(x-m)*r[j]))/((n-1)*sd(b)**2)}
+ return 100*(prod(r)**(252/n)-1)
+ })
+}
+function color(name){return getComputedStyle(document.body).getPropertyValue('--'+name).trim()}
+function plot(hover){
+ const canvas=$('plot');if(!canvas)return;
+ const ctx=canvas.getContext('2d'),W=canvas.clientWidth,H=canvas.clientHeight,s=window.devicePixelRatio||1;canvas.width=W*s;canvas.height=H*s;ctx.scale(s,s);
+ const data=curves.map(v=>rolling(v,curves[1],metric)),v=data.flat().filter(Number.isFinite);
+ ctx.fillStyle=color('muted-foreground');ctx.font='12px system-ui';
+ if(!v.length){ctx.fillText('交易日不足，請擴大日期範圍或改用其他指標。',12,40);return}
+ let lo=Math.min(...v),hi=Math.max(...v);if(hi-lo<1e-7)hi=lo+1;
+ const x=i=>58+(W-78)*i/Math.max(1,visible.length-1),y=a=>18+(H-53)*(hi-a)/(hi-lo);
+ const fmt=a=>a==null?'—':num(metric===1?Math.exp(a):a,metric<2?1:2);
+ for(let i=0;i<5;i++){let a=lo+(hi-lo)*i/4;ctx.fillText(fmt(a),0,y(a)+4);ctx.strokeStyle=color('border');ctx.beginPath();ctx.moveTo(58,y(a));ctx.lineTo(W-20,y(a));ctx.stroke()}
+ let gap=W>700?7:3;
+ for(let k=0;k<=gap;k++){let i=Math.round((visible.length-1)*k/gap);ctx.fillText(db.dates[visible[i]].slice(0,7),x(i)-23,H-8)}
+ for(let j=data.length-1;j>=0;j--){ctx.lineWidth=j===0?2:1.3;ctx.strokeStyle=curves[j].paint;ctx.setLineDash(j===3?[5,3]:[]);ctx.beginPath();data[j].forEach((a,i)=>{if(Number.isFinite(a))ctx.lineTo(x(i),y(a))});ctx.stroke()}
+ if(hover!=null){
+ const i=Math.max(0,Math.min(visible.length-1,Math.round((hover-58)/(W-78)*(visible.length-1))));
+ ctx.strokeStyle=color('muted-foreground');ctx.beginPath();ctx.moveTo(x(i),18);ctx.lineTo(x(i),H-35);ctx.stroke();
+ $('hover').textContent=db.dates[visible[i]]+'　'+curves.map((a,j)=>a.name+' '+fmt(data[j][i])).join('　')
+ }
+ canvas.onpointermove=e=>plot(e.offsetX);canvas.onpointerdown=e=>plot(e.offsetX)
+}
+function calendar(v){
+ const yearly={},monthly={};
+ visible.forEach((t,i)=>{const d=db.dates[t],y=d.slice(0,4),m=d.slice(5,7);yearly[y]=(yearly[y]||1)*(1+v.list[i]);monthly[y+m]=(monthly[y+m]||1)*(1+v.list[i])});
+ return table(['年份',...Array.from({length:12},(_,i)=>i+1+'月'),'全年／期內'],Object.entries(yearly).map(([y,a])=>[y,...Array.from({length:12},(_,i)=>{let n=monthly[y+String(i+1).padStart(2,'0')];return n?heat(100*(n-1)):'—'}),heat(100*(a-1))]))
+}
+let match='constant_Mix';
+async function render(){
+ try{
+ const serial=++revision,k=$('pick').value,s=$('cost').value,model=find(k),q=$('state').value;
+ $('filters').style.display=mode<3?'block':'none';
+ $('desc').textContent=mode<2?'曲線由 100 開始。市況根據前一交易日 SPY 及 QQQ 同各自 200 日均線嘅位置分組。篩選後只串連所選日子。':'以下為全期研究結果。成本比較按策略分列，其他分析用標準成本。';
+ let html='';const a=db.comparison.find(x=>x.model===k);
+ if(mode<2){
+ let p=await extract(k+'|'+s);if(!p)throw Error(k);
+ const n=p.raw.length/2;
+ visible=Array.from({length:n},(_,i)=>i+p.start).filter(t=>db.dates[t]>=$('start').value&&db.dates[t]<=$('end').value&&(!q||db.reg[t]===q));
+ if(visible.length<2){$('panel').innerHTML=note('所選條件下少於兩個交易日。請重設日期或市況。');exportData=[];return}
+ const prefix=k.startsWith('Long_')?'Long_':'';
+ const series=[k,prefix+'SPY',prefix+'QQQ'];
+ let mk='Match_'+k+'_'+match;
+ if(db.paths[mk+'|'+s])series.push(mk);
+ const colors=['primary','foreground','status-gain','status-loss'];
+ const view=await Promise.all(series.map(async(x,i)=>({...filter(await extract(x+'|'+s),visible),name:i===3?match:x,paint:color(colors[i])})));
+ if(serial!==revision)return;
+ curves=view;
+ const v=view[0];exportData=visible.map((t,i)=>({date:db.dates[t],model:k,scenario:s,return:v.list[i],exposurePct:v.invest[i],index:v.path[i],drawdownPct:v.under[i]}));
+ if(k.startsWith('Bridge_'))html+=note('橋接測試用 2021–24 重播。圖中 SPY 同 QQQ 取自 2019 年起持有嘅同期日回報，原版零息對照見 V3.2 對賬。');
+ html+='<div class="stats">'+mini('年化回報',pct(v.CAGR),visible.length+' 個交易日')+mini('最大回撤',pct(v.dd),'按收市權益')+mini('Sharpe',num(v.sharpe),'扣除無風險回報')+mini('平均投入',pct(v.util),'無槓桿')+mini('年化差距 / SPY',val(v.CAGR-view[1].CAGR),'百分點')+mini('年化差距 / QQQ',val(v.CAGR-view[2].CAGR),'百分點')+'</div>';
+ if(mode===0){
+ const mlist=['組合權益','對數權益','水下回撤 %','實際投入 %','滾動 Sharpe · 252 日','滾動年化 · 252 日','滾動 SPY Beta · 63 日','滾動年化 · 756 日'];
+ const types=['constant_Mix','prior_Mix','vol_Mix','beta_Mix','vol_SPY','beta_SPY','vol_QQQ','beta_QQQ'];
+ html+='<section><div class="line"><h2>'+ident(k)+'</h2><div class="line">'+(series.length===4?'<select aria-label="配對方法" id="match">'+types.map((x,i)=>'<option value="'+x+'" '+(match===x?'selected':'')+'>'+['等投入 · 事後','昨日投入','波動配對 · Mix','Beta 配對 · Mix','波動配對 · SPY','Beta 配對 · SPY','波動配對 · QQQ','Beta 配對 · QQQ'][i]+'</option>').join('')+'</select>':'')+'<select aria-label="圖表" id="metric">'+mlist.map((x,i)=>'<option value="'+i+'" '+(metric===i?'selected':'')+'>'+x+'</option>').join('')+'</select></div></div><div class="legend">'+view.map(x=>'<span style="color:'+x.paint+'">● '+x.name+'</span>').join('')+'</div><canvas id="plot"></canvas><div id="hover">移動游標或輕觸曲線查看每一日。</div></section>';
+ const ranked=[];
+ for(const z of selectedRows.filter(x=>x.start===model.start&&x.end===model.end)){
+ const u=await extract(z.model+'|'+s);if(serial!==revision)return;
+ if(u){const f=filter(u,visible);if(f)ranked.push({id:z.model,...f})}
+ }
+ ranked.sort((a,b)=>b.CAGR-a.CAGR);
+ html+=box('同期策略比較',hint('按年化回報排序，點選一行切換曲線。配對線只適用於已跑配對測試嘅標準成本組合。')+table(['策略','年化回報','最大回撤','Sharpe','總回報','平均投入'],ranked.map(x=>[ident(x.id),val(x.CAGR,'%'),pct(x.dd),num(x.sharpe),pct(x.total),pct(x.util)]),ranked.map(x=>x.id)));
+ }else html+=box('每月及每年回報（%）',calendar(v))+box('同期基準',table(['基準','年化','回撤','Sharpe','投入比例'],view.map(x=>[x.name,pct(x.CAGR),pct(x.dd),num(x.sharpe),pct(x.util)])));
+ }else if(mode===2){
+ const cost=db.costs.filter(x=>x.model===k);
+ const objective=[['年化 ≥ 15%',a.CAGR,a.CAGR>=15],['回撤 ≤ 20%',a.DD,a.DD<=20],['Sharpe ≥ 1',a.Sharpe,a.Sharpe>=1],['Sortino ≥ 1.5',a.Sortino,a.Sortino>=1.5],['Calmar ≥ 0.8',a.Calmar,a.Calmar>=.8],['獲利因子 ≥ 1.5',a.PF,a.PF>=1.5],['雙倍成本盈利',a.double,a.double>0],['等投入超額 > 0',a.constant_Mix,a.constant_Mix>0],['波動配對超額 > 0',a.vol_Mix,a.vol_Mix>0],['調整後顯著正 alpha',a.alpha,a.alpha>0&&a.holm!=null&&a.holm<.05]];
+ html=box(ident(k)+'  ·  成交壓力測試',table(['情境','年化','回撤','Sharpe','費用 USD','雙向年換手倍數','成交筆數'],cost.map(x=>[x.cost,pct(x.CAGR),pct(x.DD),num(x.Sharpe),num(x.fees),num(x.turnover),x.orders]))+hint('標準單邊 5 bp，另計成交額影響。延遲情境於下一可成交日再延一日。'));
+ html+='<div class="cols">'+box('研究目標',table(['條件','數值','達標'],objective.map(([l,v,b])=>[l,num(v),v==null?'未評估':b?'✓':'未達']))+note('獨立前向結果尚未建立，因此全部組合均未獲升級。'))+box('價格走勢配對嘅板塊',table(['代理 ETF 或直接持倉','平均權重'],Object.entries(db.sectors[k]||{}).map(([n,v])=>[n,pct(v)]))+hint('調倉後有持倉快照嘅平均。按過去 63 日相對 SPY 回報相關性配對，未穿透 ETF 持股，Unclassified 代表未配對。'))+'</div>';
+ const reg=db.regressions.filter(x=>x.model===k);
+ if(reg.length)html+=box('回報歸因',table(['模型','年化 alpha','95% 下限','95% 上限','p 值','R²','動量係數'],reg.map(x=>[x.regression,pct(x.alpha),pct(x.lo),pct(x.hi),num(x.p,4),num(x.R2),num(x.Mom,3)]))+hint('算術截距年化。以 21 日 Newey–West 標準誤計算。多重測試調整後 FF5 加動量 p 值為 '+num(a.holm,4)+'。'));
+ html+=box('資金與參數穩定性',table(['設定','年化 %','回撤 %','Sharpe','雙倍成本年化 %','三倍成本年化 %'],['M20','M35','M50','M65','M80','M100','Top5','Top8','Top15','Top20','Top30','Top50','vol8','vol10','vol12','vol15','vol18'].map(x=>find(x)).map(x=>[x.model,heat(x.CAGR),num(x.DD),num(x.Sharpe),heat(x.double),heat(x.triple)])));
+ }else if(mode===3){
+ html=box('30 個單因子與相對增益',hint('IC 為每月截面排名同其後 21 個交易日回報嘅 Spearman 相關。Q1 至 Q5 由低至高。增益以同一個 252 日可選池，對比一半動量、一半因子同純動量。')+table(['因子','IC','ICIR','調整後 p','Q1 %','Q2 %','Q3 %','Q4 %','Q5 %','年化','增益 pp','組合'],db.factors.slice().sort((a,b)=>b.increment-a.increment).map(x=>[x.factor,num(x.IC,3),num(x.ICIR,3),num(x.adjustedICp,3),...[1,2,3,4,5].map(n=>heat(x['q'+n])),pct(x.CAGR),val(x.increment),x.blend?'✓':''])));
+ html+=box('因子調整後嘅主要策略',table(['模型','alpha %','95% 下限','95% 上限','p 值','Mom 暴露'],db.regressions.filter(x=>x.regression==='FF5Mom'&&['M35','M100','B','C','D','F','ETFtrend','Sector','Revert','Blend','NDX35'].includes(x.model)).map(x=>[x.model,val(x.alpha),num(x.lo),num(x.hi),num(x.p,3),num(x.Mom,3)])));
+ }else if(mode===4){
+ const ids=['ETFtrend','M100','Sector','Revert'];let matrix=field=>table(['策略',...ids],ids.map(i=>[i,...ids.map(j=>heat(100*db.correlation.find(x=>x.left===i&&x.right===j)[field]))]));
+ html='<div class="cols">'+box('全期相關係數 × 100',matrix('corr'))+box('SPY 下跌日相關係數 × 100',matrix('downside'))+'</div>';
+ html+=box('實際資金分配與逐項剔除',table(['組合','平均投入','年化','回撤','Sharpe','雙向換手倍數'],['M100','B','C','D','E','F','D_noTrend','D_noMom','D_noSector','D_noMR'].map(find).map(x=>[x.model,pct(x.utilization),pct(x.CAGR),pct(x.DD),num(x.Sharpe),num(x.turnover)]))+hint('B 為 60% 趨勢及 40% 動量。C 為 50/30/20。D 為 40/30/20/10，依次加入行業輪動同均值回歸。E 平衡風險貢獻，F 按市場狀態分配。剔除後留現金。'));
+ html+=box('Martin Luk 對照 · 2021–24',table(['配置','成本','年化','回撤','Sharpe'],db.martin.map(x=>[x.model,x.cost,pct(x.CAGR),pct(x.DD),num(x.Sharpe)]))+hint('B90P 同 B90Cash 都保留 90% B。10% 舊版 P 實際記帳沿用零息，分戶每年重新分配，只用嚟檢查增量。'));
+ }else if(mode===5){
+ html=box('時間序列驗證',note('歷史數據已重用，滾動同擴展窗口只能測試揀選程序。真正前向測試未開始。')+table(['窗口','測試期','訓練截至','選擇','期內回報','SPY','QQQ'],db.walk.filter(x=>x.cost==='base').map(x=>[x.method,x.year,x.fitEnd,x.chosen,pct(x.periodReturn),pct(x.spy),pct(x.qqq)])));
+ const vs=db.validation;
+ html+=box('區塊重抽及過度擬合',hint('1,000 條配對路徑，每段 21 個交易日。超額為相對指定基準嘅年化百分點。試驗家族 '+vs[0].family+' 組，CSCV 估計 PBO '+pct(vs[0].PBO*100)+'。DSR 同 PBO 只作診斷。')+'<select id="mcPick" aria-label="模擬策略">'+vs.map(x=>'<option>'+x.model+'</option>').join('')+'</select>　<span id="bounds"></span><canvas id="mc"></canvas>'+table(['策略','基準','超額下限','超額上限','回撤 P95','虧損機率','DSR'],vs.map(x=>[x.model,x.benchmark,val(x.diff025),val(x.diff975),pct(x.DD95),pct(x.probLoss*100),num(x.DSR,3)])));
+ }else if(mode===6){
+ html=box('2021–2024 原版重播',table(['原策略','單邊 bp','年化','回撤','Sharpe（零息）','投入'],db.legacy.filter(x=>x.id!=='Original').map(x=>[x.id,x.bps,pct(x.cagr),pct(x.dd),num(x.sharpe),pct(x.util)]))+note('月度動量十股抽走 2022 年後，對等投入 ETF 年化差距由 +1.59 變成 −2.40 個百分點。'));
+ html+=box('V3.2 十股對比不同基準',table(['ETF','方法','平均投入','年化','策略超額 pp','波動率'],db.legacy_matches.map(x=>[x.model,x.match,pct(x.avg),pct(x.CAGR),val(x.spread),pct(x.vol)]))+hint('歷史 V3.2 配對維持零息。新估算採用下一日開市調倉，並以研究期末市值記帳。'));
+ html+=box('V3.2 風險調整',table(['模型','年化 alpha','95% 下限','95% 上限','p 值'],db.legacy_alpha.map(x=>[x.regression,pct(x.alpha),pct(x.lo),pct(x.hi),num(x.p,3)])));
+ }else{
+ html=box('歷史覆蓋率',hint('成分股日中有有效報價嘅比例。SP 個股主樣本由 2019 年開始。2025 年只計至 11 月 28 日。')+table(['年度','標普歷史 %','納指歷史 %','舊版 %','標普缺價股日'],db.coverage.filter(x=>x.universe==='SP').map(x=>[x.year,...['SP','NDX','V32'].map(n=>num(100*db.coverage.find(y=>y.universe===n&&y.year===x.year)?.coverage)),x.total-x.quoted])));
+ html+=box('期末缺價持倉壓力測試',hint('只列標準成本受影響組合。假設期末殘值為零，並無模擬收購結算或再投資。')+table(['策略','代號','最後報價','持倉估值 USD','年化','全數撇銷後'],db.terminal_gaps.filter(x=>x.cost==='base').map(x=>[x.model,x.symbol,x.lastValid,num(x.dollars),pct(find(x.model).CAGR),pct(db.accounting.find(y=>y.model===x.model&&y.cost==='base').fullHaircutCAGR)])));
+ html+=box('已知限制與前向規則','<p>歷史成分名單由公開變動紀錄重建。缺少完整退市結算、永久證券識別碼同逐日公告版本。未使用現時分類或財報回填過去。V3.2 缺報價嘅 87 個代號中，額外接駁 7 個改名代號，其餘保留缺失。</p><p>現金回報用 French 日度 RF 作估計。交易成本由佣金、半價差、滑點同股票成交額影響假設組成。相同本金、按比例碎股，無槓桿。</p>'+note('前向計劃只係設定。鎖定資料快照後開始記錄 252 個全新交易日，期間不調參。未開新模擬戶口，未連接券商。'));
+ }
+ if(serial!==revision)return;
+ $('panel').innerHTML=html;
+ if(mode===0){
+ $('metric').onchange=e=>{metric=+e.target.value;plot()};if($('match'))$('match').onchange=e=>{match=e.target.value;render()};
+ document.querySelectorAll('tr[data-id]').forEach(x=>x.onclick=()=>{$('pick').value=x.dataset.id;render();$('filters').scrollIntoView()});plot()
+ }
+ if(mode===5){$('mcPick').onchange=hist;hist()}
+ }catch(e){$('panel').textContent='未能載入。請使用新版 Chrome、Edge 或 Safari 開啟完整 HTML。'+e.message;console.error(e)}
+}
+function hist(){
+ const k=$('mcPick').value,[a,b]=db.mc[k],c=$('mc'),g=c.getContext('2d'),w=c.clientWidth,h=175;c.width=w*2;c.height=h*2;g.scale(2,2);g.fillStyle=color('primary');
+ a.forEach((n,i)=>g.fillRect(i*w/a.length,h-22-135*n/Math.max(...a),w/a.length-2,135*n/Math.max(...a)));
+ g.fillStyle=color('foreground');g.fillText(pct(b[0]),2,h-4);g.fillText(pct(b.at(-1)),w-51,h-4);
+ const z=db.validation.find(x=>x.model===k);$('bounds').textContent='年化回報 P5 至 P95　'+pct(z.cagr05)+' 至 '+pct(z.cagr95)
+}
+function download(fmt){
+ if(mode===2)exportData=db.costs.filter(x=>x.model===$('pick').value);
+ if(!exportData.length)return;let cols=Object.keys(exportData[0]),s=fmt==='json'?JSON.stringify(exportData):[cols.join(','),...exportData.map(x=>cols.map(k=>x[k]).join(','))].join('\r\n');
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([s]));a.download='V33_'+$('pick').value+'.'+fmt;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1200)
+}
+$('csv').onclick=()=>download('csv');$('json').onclick=()=>download('json');$('all').onclick=()=>{resetDates();$('state').value='';render()};
+for(const k of ['pick','state','cost','start','end','family','univ'])$(k).onchange=()=>{if(['family','univ'].includes(k))choices();if(k==='pick')resetDates();render()};
+window.onresize=()=>{if(mode===0)plot();if(mode===5)hist()};choices();tab(0);
+</script></html>
