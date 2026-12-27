@@ -1,0 +1,18 @@
+{
+  "version": "3.5.0",
+  "baseline": "5a8c27496140ff33aee666e92d4f765153a5148b",
+  "mode": "paper-only",
+  "costBps": {"commission":0,"spread":0,"slippageAllIn":5,"impactCoefficient":25,"impactCap":20},
+  "fractional":true,
+  "annualiseAfter":126,
+  "warnings":{"drawdown":[0.1,0.15,0.2],"dayLoss":0.04,"single":0.55,"sector":0.6,"gross":1.00000001,"volRatio":1.7,"divergence":0.05,"costTolerance":0.000001,"correlation":0.95},
+  "calendar":"https://www.nyse.com/trade/hours-calendars",
+  "closed":{
+    "2026":"0101 0119 0216 0403 0525 0619 0703 0907 1126 1225",
+    "2027":"0101 0118 0215 0326 0531 0618 0705 0906 1125 1224",
+    "2028":"0117 0221 0414 0529 0619 0704 0904 1123 1225"
+  },
+  "early":["2026-11-27","2026-12-24","2027-11-26","2028-07-03","2028-11-24"],
+  "extra":{"Mix":"annual 50/50","Band1":"observe only, monthly SMA200 +/-1%, initial off","Weekly200":"observe only, week end SMA200"},
+  "notifier":null
+}
