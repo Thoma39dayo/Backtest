@@ -1,0 +1,2 @@
+# Only runtime dependency on Windows. Linux uses the system IANA database.
+tzdata>=2025.2; platform_system=="Windows"
