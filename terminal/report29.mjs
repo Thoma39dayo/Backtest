@@ -1,0 +1,21 @@
+import { readFileSync } from 'node:fs';
+export function page29(studies) {
+  const load = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
+  const data = JSON.stringify(studies).replaceAll('<', '\\u003c');
+  return `<!doctype html><html lang="zh-HK"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+ <title>Backtest 2.9 · 資金效率</title><style>${load('dashboard.css')}\n${load('validation.css')}</style></head>
+ <body><header><div class="wrap row"><strong>Backtest <i>2.9</i></strong><nav aria-label="選擇數據"></nav></div></header>
+ <main class="wrap"><section class="title row"><div><div id="tag">US EQUITIES　/　CAPITAL EFFICIENCY</div><h1>資金效率研究</h1><div id="sub">B 策略　·　比較現金利息、強市倉位上限及入市時機</div></div><small>USD　／　日線　／　次日開市模擬成交</small></section>
+ <div id="app"></div><footer>這是歷史模擬。研究不連接券商，亦不會改動 A/B/C 模擬戶口。</footer></main>
+ <script>${load('capital-ui.js')}</script>
+ <script>
+ const studies=${data},nav=document.querySelector('nav')
+ studies.forEach((s,i)=>{
+ const b=document.createElement('button')
+ b.textContent=s.label||(s.type==='historical'?'歷史成分股':s.type==='demo'?'示範':'固定股票池')
+ b.onclick=()=>{Array.from(nav.children).forEach(x=>x.classList.toggle('active',x===b));showCapital29(document.getElementById('app'),s)}
+ nav.append(b)
+ })
+ nav.firstChild.click()
+ </script></body></html>`;
+}

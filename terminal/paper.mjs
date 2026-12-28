@@ -65,7 +65,7 @@ export async function createBook(input, latest = completed(), fetchData = downlo
   const preset = mode === 'demo' ? 'regime' : (input.preset ?? 'regime');
   if (
     !Object.hasOwn(variants, preset) &&
-    !['base', 'regime', 'volume', 'dynamic', 'combined'].includes(preset)
+    !['base', 'regime', 'volume', 'dynamic', 'combined', 'trio'].includes(preset)
   )
     throw Error('Unknown preset');
   const rules = {
@@ -115,6 +115,7 @@ export async function createBook(input, latest = completed(), fetchData = downlo
 }
 
 export function review(book) {
+  if (book.preset === 'trio') throw Error('Use groupReview for A/B/C');
   const { from, cursor: to, capital, mode, rules, series } = book;
   // Portfolio filters every input at the cursor before computing any indicators.
   const r = runPortfolio(series, {

@@ -1,5 +1,21 @@
 # Martin Luk 策略回测与回归测试平台
 
+## V3.0 選股及核心組合
+
+使用 Node.js 24 執行 `node terminal/dashboard.mjs`，選擇「V3 選股」。可掃描收市排名及篩選原因，或比較原有相對強度、綜合排序、額外篩選和 SPY／QQQ 核心組合。研究與原有三戶模擬分開。[使用說明、校準及限制](terminal/V30.md)
+
+## V2.9 資金效率
+
+用 Node.js 24 執行 `node terminal/dashboard.mjs`，在「資金效率」選擇假設現金年息，按「比較 8 組設定」。比較 B 策略的強市倉位上限、入市過濾及現金利息，包含逐年結果、同倉位 SPY 參考、雙倍滑點、每日 CSV 及完整 JSON。研究不會改動三戶模擬。[使用方法及限制](terminal/V29.md)
+
+## V2.8.1 三戶對賬及錯過交易測試
+
+在專案根目錄執行 `node terminal/dashboard.mjs`，選擇原有 A/B/C 戶口，再在「總覽」展開「三戶逐日對賬」。可比較每日權益、篩選訊號分歧及匯出 CSV。「逐段驗證」會重跑 B 組，量度錯過大額盈虧交易後的替補交易及資金變化。沿用 V2.8 起始檔及模擬規則。[使用方式及測試限制](terminal/V28.md)
+
+## V2.8 逐段驗證及三戶模擬
+
+使用 Node.js 24 執行 node terminal/dashboard.mjs，或開啟 Mac／Windows 選單選 9。支援 A/B/C 三戶共用日線、逐段樣本外測試、交易歸因、參數熱圖、滑點壓力測試及蒙地卡羅風險分析。詳見 [V2.8 使用指南](terminal/V28.md)。
+
 ## V2.7 觀察池及策略比較
 
 使用 Node.js 24，在專案根目錄執行 node terminal/dashboard.mjs，或開啟 Start-Mac.command / Start-Windows.cmd 選 9。支援 Yahoo 300 股掃描、相對強度排名、放量突破、市場寬度及五組策略樣本外比較。[使用說明及歷史測試](terminal/V27.md)
@@ -89,3 +105,7 @@ node --test server/modules/backtest/backtest-engine.spec.ts
 
 `price_data` 预置两个合成标的：`DEMO`（上升趋势，23 笔做多）、`DEMO-DOWN`（下跌趋势，23 笔做空），
 仅用于功能测试；真实历史数据请在「数据管理」下载或 CSV 导入。
+
+## V3.1　回報來源及選股研究
+
+參閱 [離線重現步驟、資料限制及驗證方法](terminal/V31.md)。研究獨立於 A/B/C 模擬戶口。

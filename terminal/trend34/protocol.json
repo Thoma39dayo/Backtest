@@ -1,0 +1,12 @@
+{
+ "version":"3.4","parent":"2c842f79e8332445c035adeb73f37961ba293e00","seed":34027,
+ "development":"Only. Equity 2019-01 to 2025-11. ETF 2000-01 to 2025-11 for common comparison, extend through 2025-12-31 using cached ETFs. Cash until full lookback.",
+ "freeze":["ETFtrend","Absolute","Dual","B","M100","SPY","QQQ","Mix","Bills"],
+ "trend":["SMA150","SMA250","MA10m","Abs12","Weekly200","Band1","Gradual"],
+ "rules":"One change to monthly equal half per SPY/QQQ above SMA200. 10 completed monthly closes including signal. 252-session positive return. Weekly end. Hysteresis +/-1%. Gradual moves half of each sleeve per month toward binary target. Initial previous month signal.",
+ "fixed":{"T90M10":[0.9,0.1],"T80M20":[0.8,0.2],"T70M30":[0.7,0.3],"T70M20C10":[0.7,0.2],"T60M30C10":[0.6,0.3],"T60M20C20":[0.6,0.2]},
+ "dynamic":"126 prior sessions, warmup B. Inverse volatility and two-leg ERC (analytically equal); regime 60/40 when both trending else 80/10; 12% target scaled down from B. Nonnegative weights sum <=1. Freeze base risk targets for friction tests.",
+ "test":"All new models net orders. No new trend x momentum cross product. Compare all at base, 2x and +1 day. HAC21 FF5+Mom and Holm across all unique new model/window tests. 63d ex-ante vol and beta on Mix and prior exposure. Static exposure retrospective. Relative spreads vs ETFtrend, B and prior risk matches. Calendar walk: expanding since first date, three-year minimum, last 21 days removed, choose by stressed Sharpe. Include rolling 3y choice. Existing paths sliced, no splice trading claim.",
+ "uncertainty":"1000 paired 21d circular blocks. Top 2 new per sleeve family by base Sharpe among DD<=20, positive 2x (fallback if fewer use best positive 2x). 10000 paired blocks. Report full family. No independent holdout. Objectives CAGR>=15 DD<=20 Sharpe>=1. Forward includes unchanged V33 six controls and ETFtrend. Additional candidate per family needs objectives, positive delayed and 2x CAGR, positive Mix vol spread and positive Holm-adjusted alpha at 5%. No automatic promotion.",
+ "p0":"Verify terminal exposures and missing quotes using primary terms. Separate sensitivity ledger. No settlement proxy trades in unaffected series."
+}

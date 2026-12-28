@@ -1,3 +1,5 @@
+import { etf30, quotes30, target30 } from './core30.mjs';
+import { rank30, reject30, screens30 } from './rank30.mjs';
 import { participation, setup, variants } from './strategies27.mjs';
 import { features, decide, marketState } from './features.mjs';
 import { replay } from './execution.mjs';
@@ -9,7 +11,7 @@ import {
   DEFAULT_ENGINE_COSTS,
   entryTerms,
 } from '../server/modules/backtest/backtest-engine.ts';
-import { getUsTradingDays } from '../server/modules/data-import/trading-calendar.ts';
+import { getUsTradingDays, isUsTradingDay } from '../server/modules/data-import/trading-calendar.ts';
 import { endpointReturn } from '../server/modules/backtest/benchmark.ts';
 
 const { params: extra, ...base } = MARTIN_LUK_DEFAULT;
@@ -73,7 +75,21 @@ export function runPortfolio(series, options) {
     (!Object.hasOwn(variants, variant) || !lab?.rules?.regime || rs || relative || market)
   )
     throw Error('Invalid V2.7 strategy');
+  const audit = options.audit31;
+  if (audit && (!options.validation28 || paper || researchInvalid()))
+    throw Error('Offline P attribution only');
+  function researchInvalid() {
+    return (
+      options.research30?.screen !== 'P' ||
+      !['noRegime', 'fullRange', 'noRS', 'slowExit'].includes(audit)
+    );
+  }
   const useRank = rs || !!(variant && variant !== 'control');
+  if (
+    options.excludeEntry &&
+    (!options.validation28 || paper || typeof options.excludeEntry !== 'function')
+  )
+    throw Error('Entry exclusions are for offline validation only');
   const params = { ...defaults, ...options.strategy };
   if (paper && (!lab || Object.keys(universe).length || rs || market || relative))
     throw Error('Paper mode requires fixed long-only lab settings');
@@ -86,6 +102,36 @@ export function runPortfolio(series, options) {
     throw Error('Lab requires long-only, EMA50 and industry returns');
   if (rs && (params.allowShort || relative))
     throw Error('Use --rs with a long-only strategy and without --relative');
+  const policy = options.capital29;
+  if (
+    policy &&
+    (!options.validation28 ||
+      variant !== 'dual' ||
+      !lab?.rules.regime ||
+      paper ||
+      options.excludeEntry ||
+      params.allowShort ||
+      params.maxExposure !== 35 ||
+      params.riskPerTrade !== 0.5 ||
+      typeof policy.expand !== 'boolean' ||
+      typeof policy.bullOnly !== 'boolean' ||
+      !Number.isFinite(policy.rate) ||
+      policy.rate < 0 ||
+      policy.rate > 10)
+  )
+    throw Error('Invalid offline capital policy');
+  const research = options.research30;
+  if (
+    research &&
+    (paper ||
+      variant !== 'dual' ||
+      !options.validation28 ||
+      !lab?.rules.regime ||
+      policy ||
+      options.excludeEntry ||
+      !Object.hasOwn(screens30, research.screen))
+  )
+    throw Error('Invalid V3 research settings');
   const events = [],
     usedMinutes = new Set();
   const costs = { ...DEFAULT_ENGINE_COSTS, ...options.costs };
@@ -239,6 +285,8 @@ export function runPortfolio(series, options) {
       idx,
       diag,
       scan: createSignalScanner(slice, params),
+      auditExit:
+        audit === 'slowExit' ? createSignalScanner(slice, { ...params, emaFast: 20 }).emaFast : null,
       active: new Set(active),
       ends,
     });
@@ -261,7 +309,21 @@ export function runPortfolio(series, options) {
     curve = [];
   const slip = (costs.slippagePct + costs.spreadPct / 2) / 100;
   const fee = (n) => costs.commissionPerOrder + (n * costs.commissionPct) / 100;
-  const limit = params.maxExposure / 100;
+  const core = research?.core ? etf30(slip) : null;
+  if (core && (costs.commissionPct || costs.commissionPerOrder))
+    throw Error('ETF research requires zero commission');
+  const quotes = core ? quotes30(series, sessions) : null;
+  let stateAtSignal = 'range';
+  const baseLimit = params.maxExposure / 100;
+  let credit = 0,
+    previous = policy?.previous ?? null;
+  if (
+    previous !== null &&
+    (checkDate(previous) >= first ||
+      getUsTradingDays(previous, first).length !== 2 ||
+      !isUsTradingDay(previous))
+  )
+    throw Error('Invalid capital carry date');
   let balance = capital,
     peak = capital,
     pending = [],
@@ -313,8 +375,20 @@ export function runPortfolio(series, options) {
     });
   }
 
-  let latestRanks;
+  let latestRanks, snapshot;
   for (const date of sessions) {
+    // ACT/365 on prior close cash only. No proceeds from today's fills earn retrospective interest.
+    let interest = 0;
+    if (policy) {
+      if (previous && policy.rate) {
+        const close = mark('close');
+        interest =
+          (((Math.max(0, close.equity - close.gross) * policy.rate) / 100) * days(previous, date)) / 365;
+        balance += interest;
+        credit += interest;
+      }
+      previous = date;
+    }
     // Prior close orders precede entries. Intraday proceeds cannot finance opening fills.
     for (const p of positions.values()) {
       const src = scans.get(p.symbol),
@@ -332,6 +406,13 @@ export function runPortfolio(series, options) {
       if (p.exit) sell(p, p.bar.open, 'trailing_stop');
       else if (side(p.direction) * (p.bar.open - p.stopPrice) <= 0) sell(p, p.bar.open, 'gap_stop');
     }
+    if (core)
+      balance += core.open(
+        quotes.get(date).open,
+        mark('open'),
+        target30(research.core, stateAtSignal),
+        date,
+      );
     for (const order of pending) {
       const { symbol, direction, stopPrice } = order;
       const src = scans.get(symbol),
@@ -347,17 +428,30 @@ export function runPortfolio(series, options) {
         reject('invalid_gap');
         continue;
       }
+      // Stress only. Leave the ticker in the RS ranking and breadth denominator.
+      if (options.excludeEntry?.(symbol, order.date)) {
+        reject('stress_skip');
+        continue;
+      }
       if (positions.size >= slots) {
         reject('slots');
         continue;
       }
       // Keep gross market value AND entry notional within the account cap after costs.
+      // The previous close determines the entry ceiling. Never use today's SPY close here.
+      const limit =
+        research?.core === 'adaptive' && order.state === 'range'
+          ? 0.2
+          : policy?.expand && order.state === 'bull'
+            ? 0.6
+            : baseLimit;
       const room = limit * (equity - costs.commissionPerOrder) - gross;
       const unit =
         Math.max(bar.open, price) +
         limit * (Math.abs(price - bar.open) + (price * costs.commissionPct) / 100);
       const risk = params.riskPerTrade * (order.riskScale ?? 1);
-      const qty = Math.min((equity * risk) / 100 / terms.riskPerUnit, room / unit);
+      const available = core ? (equity - gross - core.gross) / price : Infinity;
+      const qty = Math.min((equity * risk) / 100 / terms.riskPerUnit, room / unit, available);
       if (!(qty * price > 1e-6)) {
         reject('exposure');
         continue;
@@ -383,6 +477,7 @@ export function runPortfolio(series, options) {
         borrow: 0,
         fills: [],
       });
+      if (policy) order.capPct = round(limit * 100);
       order.status = 'filled';
       order.fillDate = date;
       src.diag.opened++;
@@ -399,12 +494,42 @@ export function runPortfolio(series, options) {
         const settlement = src.ends.get(date);
         if (settlement !== undefined) sell(p, settlement, 'settlement');
         else sell(p, p.bar.close, date === last ? 'end_of_data' : 'membership_end');
-      } else p.exit = side(p.direction) * (p.bar.close - src.scan.emaFast[src.idx.get(date)]) < 0;
+      } else
+        p.exit =
+          side(p.direction) * (p.bar.close - (src.auditExit ?? src.scan.emaFast)[src.idx.get(date)]) < 0;
     }
     const spy = scans.get('SPY'),
       si = spy?.idx.get(date);
+    // Scratch cache belongs to one replay window, never to the user or the account.
+    // Cross-sectional scores do not depend on holdings, cash or slippage.
+    const cache = research?.rankCache;
+    const cached = cache?.get(date);
     const ranks =
-      useRank || (paper && date === last) ? strength(scans, diagnostics, date, spy, si, warmup) : null;
+      cached?.ranks ??
+      (useRank || (paper && date === last) ? strength(scans, diagnostics, date, spy, si, warmup) : null);
+    const selections =
+      research && research.screen !== 'B' ? (cached?.selections ?? rank30(ranks, scans, date)) : null;
+    if (cache && (!cached || (!cached.selections && selections))) cache.set(date, { ranks, selections });
+    if (options.snapshot30 && date === last) {
+      const scored = selections ?? rank30(ranks, scans, date);
+      snapshot = {
+        date,
+        state: marketState(spy.slice[si].close, spy.scan.emaSlow[si], spy.scan.emaSlow[si - 10]),
+        rows: [...scored.values()].map((x) => {
+          const src = scans.get(x.symbol),
+            i = src.idx.get(date);
+          const info = src.scan.inspect(i);
+          const candidate = info ? setup(src, i, info, params, variant) : {};
+          return {
+            ...x,
+            close: src.slice[i].close,
+            setup: candidate.signal ? candidate.kind : null,
+            reason: reject30(x, 'L'),
+            baseline: reject30(x, 'B') === null,
+          };
+        }),
+      };
+    }
     if (paper && date === last) latestRanks = ranks;
     const breadth = paper || variant ? participation(scans, diagnostics, date, warmup) : null;
     const spyReturn = relative ? (spy.slice[si].close / spy.slice[si - 20].close - 1) * 100 : 0;
@@ -421,11 +546,18 @@ export function runPortfolio(series, options) {
       if (!candidate.signal) continue;
       d.signal++;
       const rank = useRank ? ranks?.get(d.symbol) : null;
+      const selected = selections?.get(d.symbol);
+      const reason = selected ? reject30(selected, research.screen) : null;
       const fixed = lab?.labels
         ? (lab.labels[d.symbol]?.find((m) => m.from <= date && date <= m.to)?.sector ?? null)
         : undefined;
       const factors = lab ? features(src, i, spy, si, lab.returns, fixed) : null;
       const decision = lab ? decide(factors, lab.rules) : null;
+      if (audit === 'noRegime' && decision.reject === 'bear') {
+        decision.reject = null;
+        decision.riskScale = 0.5;
+      }
+      if (audit === 'fullRange' && factors.state === 'range') decision.riskScale = 1;
       const order = {
         ...(lab ? { ...factors, riskScale: decision.riskScale } : {}),
         date,
@@ -439,7 +571,9 @@ export function runPortfolio(series, options) {
         ...(rank
           ? { rsRank: rank.rank, rsSize: rank.size, excess20: rank.excess20, excess50: rank.excess50 }
           : {}),
-        score: rank?.score ?? side(candidate.signal.direction) * (x.gain1m - spyReturn),
+        ...(selected ? { selection: selected } : {}),
+        score:
+          selected?.score ?? rank?.score ?? side(candidate.signal.direction) * (x.gain1m - spyReturn),
         status: 'pending',
       };
       signals.push(order);
@@ -449,21 +583,33 @@ export function runPortfolio(series, options) {
       } else if (decision?.reject) {
         order.status = decision.reject;
         d.filtered++;
+      } else if (policy?.bullOnly && factors.state !== 'bull') {
+        order.status = 'not_bull';
+        d.filtered++;
       } else if (market && regime !== side(order.direction)) {
         order.status = 'market';
         d.filtered++;
       } else if (variant === 'breadth' && !(breadth.pct >= 50)) {
         order.status = 'breadth';
         d.filtered++;
-      } else if (rank && (rank.score <= 0 || rank.rank > Math.ceil(rank.size / 2))) {
+      } else if (audit !== 'noRS' && rank && (rank.score <= 0 || rank.rank > Math.ceil(rank.size / 2))) {
         order.status = 'rs';
+        d.filtered++;
+      } else if (reason && !(audit === 'noRS' && reason === 'rs')) {
+        order.status = reason;
         d.filtered++;
       } else if (src.ends.has(date)) order.status = 'no_next_session';
       else pending.push(order);
     }
     pending.sort((a, b) => b.score - a.score || a.symbol.localeCompare(b.symbol, 'en'));
     pending.forEach((order, i) => (order.rank = i + 1));
-    const { equity, gross } = mark('close');
+    if (core) {
+      balance += core.close(quotes.get(date).close, date === last, date);
+      stateAtSignal = marketState(spy.slice[si].close, spy.scan.emaSlow[si], spy.scan.emaSlow[si - 10]);
+    }
+    const { equity, gross: stockGross } = mark('close');
+    const gross = stockGross + (core?.gross ?? 0);
+    if (core && equity - gross < -0.00001) throw Error('ETF and stock budget exceeded ' + date);
     if (!(equity > 0 && Number.isFinite(equity))) throw Error('Invalid or exhausted equity on ' + date);
     peak = Math.max(peak, equity);
     const dd = 100 * (1 - equity / peak);
@@ -475,7 +621,21 @@ export function runPortfolio(series, options) {
       drawdown: round(dd),
       grossPct: round((100 * gross) / equity),
       positions: positions.size,
+      ...(core
+        ? {
+            corePct: round((100 * core.gross) / equity),
+            stockPct: round((100 * stockGross) / equity),
+            coreNet: round(core.net),
+          }
+        : {}),
+      ...(policy ? { interest, cash: round(equity - gross) } : {}),
       ...(breadth ? { breadth } : {}),
+      ...(options.validation28 && spy
+        ? {
+            state: marketState(spy.slice[si].close, spy.scan.emaSlow[si], spy.scan.emaSlow[si - 10]),
+            spy: spy.slice[si].close,
+          }
+        : {}),
     });
   }
   const unresolved = events.filter((e) => e.resolution !== 'minute_resolved').length;
@@ -483,7 +643,12 @@ export function runPortfolio(series, options) {
   if (minutes.size && !usedMinutes.size) warnings.push('提供的分鐘線沒有覆蓋持倉日。');
   const open = [...positions.values()];
   const difference =
-    balance - capital - trades.reduce((s, t) => s + t.pnl, 0) - open.reduce((s, p) => s + p.net, 0);
+    balance -
+    capital -
+    credit -
+    (core?.net ?? 0) -
+    trades.reduce((s, t) => s + t.pnl, 0) -
+    open.reduce((s, p) => s + p.net, 0);
   const { equity, gross } = mark('close');
   function paperAccount() {
     const holdings = open.map((p) => ({
@@ -579,8 +744,21 @@ export function runPortfolio(series, options) {
   const mean = returns.reduce((s, x) => s + x, 0) / returns.length;
   const sd = Math.sqrt(returns.reduce((s, x) => s + (x - mean) ** 2, 0) / (returns.length - 1));
   return {
+    ...(snapshot ? { snapshot } : {}),
     ...(paper ? { paper: paperAccount() } : {}),
-    engineVersion: variant || paper ? '2.7' : lab ? '2.5' : '2.4',
+    ...(core ? { core30: { orders: core.orders, net: core.net, cost: core.cost } } : {}),
+    ...(policy ? { interest: credit, capital29: policy } : {}),
+    engineVersion: research
+      ? '3.0'
+      : policy
+        ? '2.9'
+        : options.validation28
+          ? '2.8.1'
+          : variant || paper
+            ? '2.7'
+            : lab
+              ? '2.5'
+              : '2.4',
     ...(variant ? { variant } : {}),
     ...(lab ? { rules: lab.rules } : {}),
     execution: {
@@ -612,7 +790,9 @@ export function runPortfolio(series, options) {
       maxDrawdownPct: round(maxDD),
       avgGrossPct: round(exposureSum / curve.length),
       sharpe: sd > 1e-12 ? round((mean / sd) * Math.sqrt(252)) : null,
-      costs: round([...trades, ...open].reduce((s, t) => s + t.fees + t.slippage + t.borrow, 0)),
+      costs: round(
+        (core?.cost ?? 0) + [...trades, ...open].reduce((s, t) => s + t.fees + t.slippage + t.borrow, 0),
+      ),
     },
     long: stats(trades.filter((t) => t.direction === 'LONG')),
     short: stats(trades.filter((t) => t.direction === 'SHORT')),

@@ -1,0 +1,18 @@
+{
+ "version":"3.3.0","seed":33027,"prior":"05451642c19e34e42ed9bb92e8779367317fc7f1",
+ "hypotheses":["Test whether Top10 beats lagged risk matches and FF5+Mom with positive corrected lower bounds, without 2022.","Test one change at a time vs net-traded 35% Top10, including cash carry. Do not select the best realised combination.","Test whether controls and independent sleeves add value vs full momentum with no borrowing."],
+ "samples":{"legacy":"2021-24 V3.1 and V3.2 previously inspected. Do not modify ledger.","main":"2019-01 through 2025-11 SP, >=90% annual price coverage. Entire period is development.","NDX":"2019-01 to 2025-11 external reconstructed universe sensitivity only","ETF":"2000-01 to 2025-11, annual reset for passive and monthly tactical. No incomplete stock universe backfill.","forward":"No unseen validation history. No automatic upgrade."},
+ "primary":"M35","sizes":[5,8,10,15,20,30,50],"budget":[20,35,50,65,80,100],
+ "weights":["inverse","erc","score","capScore"],"frequency":["weekly","biweekly","quarterly"],
+ "controls":["buffer","lock","threshold","gradual","lineCap","sectorCap","clusterCap","liquid","concentration"],
+ "factors":["m1","m3","m6","m12","m12_1","m6_1","multi","risk","downRisk","atr","residual","efficiency","slope","fit","positive","shallow","smooth","accel","extension","sector","relative","leader","persistent","emerging","lowVol","lowDown","compression","dollars","stable","unusual"],
+ "blend":"Equal ranks m6_1, lowVol, stable and fit. Remove later components with absolute average rank correlation above 0.65 in pre-2019 calibration. Factor and 50% tilt tests precede combined results.",
+ "dynamic":["spyTrend","qqqTrend","breadth","drawdown","strength","correlation","regime","joint","reentry","reversal","vol8","vol10","vol12","vol15","vol18"],
+ "independent":["SPY","QQQ","Mix","Bills","ETFtrend","SPYma","QQQma","Absolute","Dual","ETFvol","Sector","SectorQ","Persist","Leaders","Revert","Dip","P"],
+ "portfolios":{"A":[0,1,0,0],"B":[0.6,0.4,0,0],"C":[0.5,0.3,0.2,0],"D":[0.4,0.3,0.2,0.1],"E":"trailing 126d ERC","F":"SPY trend and breadth","Martin":"10% P vs 10% cash alongside 90% B, 2021-24 annual sleeves"},
+ "walk":"2022-25 annual choices, 3-year rolling or expanding since 2019 using prior daily net Sharpe under double costs less final 21 sessions. Restart flat. No forward training labels. Choices M35, M65, ETFtrend, B, D.",
+ "audit":"Primary name and sector deletions, 1/3/5 best entry omissions, leave year out, 1000 circular 21-day joint bootstraps, HAC 21, Holm familywise tests, DSR heuristic and 8-block CSCV diagnostics.",
+ "execution":"100000 USD adjusted fractional shares. Next open after completed signal, costs on actual turnover, free cash accrues realised daily French RF. No leverage. 5bp per side plus capped ADV impact. 0x, 1x, 2x, 3x and one extra session delay. Close marks at study end. Fixed exposure controls, prior-day exposure, ex-ante 63-session vol and beta. No future labels used in decisions.",
+ "review":"No promotion unless 15% CAGR, <=20% DD, Sharpe RF >=1, Sortino>=1.5, Calmar>=0.8, applicable PF>=1.5, positive matched spreads, statistically corrected positive alpha, profitable stressed case and independent confirmation. Stretch 25% CAGR and 1.5 Sharpe.",
+ "disabled":"Unverified point-in-time fundamentals, analyst estimates, official sector history and delisting settlements. Industry proxies use past residual correlations with sector ETFs."
+}

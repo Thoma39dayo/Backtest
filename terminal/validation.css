@@ -1,0 +1,124 @@
+.v28 .strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0;
+}
+.v28 .focus {
+  background: #f1effd;
+}
+.v28 .scroll td button {
+  background: none;
+  border: none;
+  color: var(--accent);
+  padding: 0;
+  font-weight: 600;
+}
+.v28 .pane {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(310px, 1fr);
+  gap: 14px;
+}
+.v28 .pane.equal {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.v28 .chart {
+  overflow-x: auto;
+}
+.v28 svg {
+  width: 100%;
+  height: auto;
+  min-width: 520px;
+}
+.v28 .marker {
+  font-size: 12px;
+  color: var(--accent);
+  font-family: var(--mono);
+}
+.v28 input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.v28 .limits {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}
+.v28 .limits b {
+  font: 600 14px var(--mono);
+}
+.v28 .positive {
+  background: #dcf1e7;
+  color: #136b43;
+}
+.v28 .positive2 {
+  background: #a9dfc9;
+  color: #0d5d3b;
+}
+.v28 .negative {
+  background: #f8e4df;
+  color: #933f39;
+}
+.v28 .negative2 {
+  background: #f1c7c2;
+  color: #872b22;
+}
+.v28 .heat td {
+  padding: 13px 9px;
+  text-align: center;
+}
+.v28 .heat th {
+  text-align: center;
+}
+.v28 .chosen {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.v28 .dim {
+  opacity: 0.6;
+}
+.v28 .plot-key {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin: 10px 0 0;
+  font-size: 12px;
+}
+.v28 .plot-key span:nth-child(2) {
+  color: #9b5325;
+}
+.v28 .plot-key span:last-child {
+  color: #276f68;
+}
+.v28 .legend {
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+.v28 .badge {
+  color: var(--accent);
+  background: var(--soft);
+  padding: 3px 9px;
+  border-radius: 4px;
+}
+@media (max-width: 900px) {
+  .v28 .pane,
+  .v28 .pane.equal {
+    grid-template-columns: 1fr;
+  }
+  .v28 .strip button {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  header > .wrap > nav {
+    order: 3;
+    width: 100%;
+    white-space: nowrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+}

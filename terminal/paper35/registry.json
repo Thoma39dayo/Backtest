@@ -1,0 +1,238 @@
+{
+  "version": "3.5.0",
+  "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+  "files": {
+    "core.py": "f725fc6090d48ad76897e7083d032f49cec157b64df95bf82a93837d07050fba",
+    "analysis35.py": "d0078b8d277ef97f51702de7aa1f0fd55689e7fc5374a73c3f98954d1ec23c3d",
+    "journal.py": "5a355f53a74c23a624e25d82eb0df87497abfc3a4961a4e3ade3eb37b7aa6e66",
+    "rules.json": "2a27036ad909cf9a68b9d63ba68716cfee44369205161ae530d36edbeba7a77e",
+    "references.json": "e63842ada0afe1f3898588e47e31d5e75c7de53abddfd8844685e69087d28a05",
+    "../trend34/forward.json": "a57bd8a4600cdc881df0769e3e470e7a0af94909f9f3f6627f08b36cd7802a61",
+    "../trend34/../alpha31/freeze.json": "1e55ef81d883b0b707f0dcdc37f851aef80e98439db1b0e4523e71ffe4832e96",
+    "../trend34/../robust33/forward.json": "7695c84afe5c3343776a866e916e79302d99f3108208da573fbd34acd3c0a58a",
+    "../trend34/protocol.json": "79cc6fc5bed26ecc513d9afadba2d7c2aa5e8a9e09e4874b6bc6b56fe00307bd",
+    "../trend34/forward.py": "aa3b3ba66b0cd1e4334c8986015b965c583028fb26063daaca6a18a26944fc20"
+  },
+  "accounts": {
+    "S_1": {
+      "model": "S",
+      "version": "3.1",
+      "capital": 100000,
+      "scale": 1,
+      "researchOnly": false,
+      "experiment": "paper35-S_1",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "a5a0157669b6405decfa7ae04e5865844a13c80e38504a454e20bbdeda964a21"
+    },
+    "S_2": {
+      "model": "S",
+      "version": "3.1",
+      "capital": 100000,
+      "scale": 2,
+      "researchOnly": false,
+      "experiment": "paper35-S_2",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "8f2ed21caff5e4152da90999f078682660fb75689c5dbc4fd84501c7bf1b2b88"
+    },
+    "P_1": {
+      "model": "P",
+      "version": "3.1",
+      "capital": 100000,
+      "scale": 1,
+      "researchOnly": false,
+      "experiment": "paper35-P_1",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "b0701e27393c6420732d96c21b2fb422346d81245297b3b07e2b1666ff1c55f9"
+    },
+    "P_2": {
+      "model": "P",
+      "version": "3.1",
+      "capital": 100000,
+      "scale": 2,
+      "researchOnly": false,
+      "experiment": "paper35-P_2",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "daacb82d27a2bc9991b6f4aba12fabe0ae733bc8be526cdb9a840ad25df6b05e"
+    },
+    "M35_1": {
+      "model": "M35",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 1,
+      "researchOnly": false,
+      "experiment": "paper35-M35_1",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "c1d363ca027facc55a51b2b3efa901e1903e340a542728b5f8a0115d6429d30c"
+    },
+    "M35_2": {
+      "model": "M35",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 2,
+      "researchOnly": false,
+      "experiment": "paper35-M35_2",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "6fbfd8226dae1dea60046acf23f9f12bb6d6a22da95a1bdb6aa624770ae33267"
+    },
+    "B_1": {
+      "model": "B",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 1,
+      "researchOnly": false,
+      "experiment": "paper35-B_1",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "99bfbadb50b627da485514fc22e27ea88bdf73b6188d835100c3a61d4e0a92c5"
+    },
+    "B_2": {
+      "model": "B",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 2,
+      "researchOnly": false,
+      "experiment": "paper35-B_2",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "60b1a41c41c47908c35e7af3fcde198b6e380b7d9422b94c086040b6ff036adb"
+    },
+    "SPY_1": {
+      "model": "SPY",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 1,
+      "researchOnly": false,
+      "experiment": "paper35-SPY_1",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "0ad3273da0fcee3673fe4fc6f7ca778001e48ae6c24124e7f7438caf92b39b55"
+    },
+    "SPY_2": {
+      "model": "SPY",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 2,
+      "researchOnly": false,
+      "experiment": "paper35-SPY_2",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "b331dfd0a026fc42db31c81c8a97e6cb6f65a7649b04bfd856a057b1b43de319"
+    },
+    "QQQ_1": {
+      "model": "QQQ",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 1,
+      "researchOnly": false,
+      "experiment": "paper35-QQQ_1",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "8607f4d5a1b11ca3b06eb85cfb593d194d045215bf02cbc53e2f4aca973399fa"
+    },
+    "QQQ_2": {
+      "model": "QQQ",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 2,
+      "researchOnly": false,
+      "experiment": "paper35-QQQ_2",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "f967e14628d3eb7cba74cbbf437724f81253b26679eebc0e1cee86169031af02"
+    },
+    "ETFtrend_1": {
+      "model": "ETFtrend",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 1,
+      "researchOnly": false,
+      "experiment": "paper35-ETFtrend_1",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "452dfe7645918b64fe7f6765ca0fbad8d2c400a005c080db45ca6d7c3bd89a46"
+    },
+    "ETFtrend_2": {
+      "model": "ETFtrend",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 2,
+      "researchOnly": false,
+      "experiment": "paper35-ETFtrend_2",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "c15ec6b6b694ed95db4d96599c6f3f36b123ce5b752c2d64553f5d00bd959609"
+    },
+    "Mix_1": {
+      "model": "Mix",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 1,
+      "researchOnly": false,
+      "experiment": "paper35-Mix_1",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "20636e23b4d89c406d34b98eb49a74e6760525af8c7aeadf12608714edffcc68"
+    },
+    "Mix_2": {
+      "model": "Mix",
+      "version": "3.3",
+      "capital": 100000,
+      "scale": 2,
+      "researchOnly": false,
+      "experiment": "paper35-Mix_2",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "e4ae3948c2253d274cb5b496d8d75c2d6feababdf210af695d3816bce64e798e"
+    },
+    "Band1_1": {
+      "model": "Band1",
+      "version": "3.4",
+      "capital": 100000,
+      "scale": 1,
+      "researchOnly": true,
+      "experiment": "paper35-Band1_1",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "e6aa037b3b1a486a1914d9c4daeb6174d8e650bae815b3000792c68f717c2d3f"
+    },
+    "Band1_2": {
+      "model": "Band1",
+      "version": "3.4",
+      "capital": 100000,
+      "scale": 2,
+      "researchOnly": true,
+      "experiment": "paper35-Band1_2",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "9aee0e30a31d7e93d8c2e6e7330c45f67487e38a86187e91fbe56d4dcbb2765f"
+    },
+    "Weekly200_1": {
+      "model": "Weekly200",
+      "version": "3.4",
+      "capital": 100000,
+      "scale": 1,
+      "researchOnly": true,
+      "experiment": "paper35-Weekly200_1",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "8bfe3ced1e3444e9b8309f39f9b1e4ea9387afb450e5345673943f3692b46346"
+    },
+    "Weekly200_2": {
+      "model": "Weekly200",
+      "version": "3.4",
+      "capital": 100000,
+      "scale": 2,
+      "researchOnly": true,
+      "experiment": "paper35-Weekly200_2",
+      "registeredUTC": "2026-12-27T18:51:58.762485+00:00",
+      "commit": "8c6620cf5271a27baaafcd445d27b1bc17a46c30",
+      "configHash": "2318c90e61a88a1c8c9e7cb3eb6b73b1bb0b9b0cbaec866a612d960801af2ada"
+    }
+  }
+}

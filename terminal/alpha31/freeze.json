@@ -1,0 +1,16 @@
+{
+ "version": "3.1",
+ "decisionDateHK": "2026-12-27",
+ "validAfter": "2026-12-27",
+ "mode": "research-only",
+ "reference": "S",
+ "control": "P",
+ "candidateX": "rejected",
+ "activeStockWeightInReference": 0,
+ "S": {"core":"fixed","passive":true,"initialSPY":0.30,"initialQQQ":0.30,"cash":0.40,"reset":"calendar year"},
+ "P": {"screen":"P","cap":0.35,"slots":5,"risk":0.005,"exit":"legacy","regime":"state","add":false},
+ "capitalPerIndependentSimulation":100000,
+ "costBps":[5,10],
+ "execution":"next open, stop first and adverse reversal after trim",
+ "evaluation":"First 252 genuinely unobserved US sessions after freeze. No parameter changes, no account writes, no automatic order placement."
+}

@@ -27,7 +27,12 @@ const esc = (x) =>
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
-let study = null;
+let study = null,
+  selectionStudy = null,
+  capitalStudy = null,
+  validation = null,
+  group = null,
+  arm = 'A';
 const presets = {
   leaders: '回調 + RS',
   breakout: '放量突破 + RS',
@@ -377,6 +382,34 @@ function overview() {
   );
 }
 function render() {
+  $('group').innerHTML = group
+    ? card(
+        '同步模擬 · A/B/C',
+        '<p>每戶獨立起始資金 $' +
+          fmt(r.capital) +
+          '，共用同一批日線及覆盤筆記。點選戶口查看持倉及成交。</p>' +
+          table(
+            '戶口 權益 回報 最大回撤 已平倉 持倉 待入市',
+            Object.entries(group.portfolios).map(([id, x]) => [
+              '<button class="' +
+                (arm === id ? 'primary' : '') +
+                '" data-arm="' +
+                id +
+                '">' +
+                id +
+                '　' +
+                esc(x.audit.label) +
+                '</button>',
+              fmt(x.summary.finalEquity),
+              signed(x.summary.returnPct, true),
+              pct(x.summary.maxDrawdownPct),
+              x.summary.count,
+              x.paper.holdings.length,
+              x.paper.pending.length,
+            ]),
+          ),
+      )
+    : '';
   $('books').hidden = !!preview;
   if (!preview)
     $('account').innerHTML = r.books
@@ -444,6 +477,9 @@ function render() {
   view();
 }
 function view() {
+  const tracker = $('tracking');
+  if (group?.tracking && tab === 0) showTracking(tracker, group.tracking, true);
+  else tracker.replaceChildren();
   const p = r.paper,
     s = r.summary;
   $('tag').textContent = $('tag').textContent.replace(/\d{4}-\d\d-\d\d/, r.last);
@@ -506,7 +542,44 @@ function view() {
           button('compare', '比較 5 組策略') +
           '</div>',
       ) + '<div id="study"></div>',
+    () =>
+      card(
+        '逐段樣本外驗證',
+        '<p>只使用截至 ' +
+          r.last +
+          ' 的日線。每段重新選參數，測試段不重疊，段末平倉。研究獨立於模擬戶口，至少需要 80 個交易日。大型股票池可能需時數分鐘。</p><div class="row"><label>訓練 / 測試交易日 <select id="windows28"><option value="120,60">120 / 60</option><option value="60,20">60 / 20</option><option value="504,126">504 / 126</option><option value="756,252">756 / 252</option></select></label>' +
+          button('validate', '執行驗證') +
+          '</div>',
+      ) + '<div id="validation"></div>',
+    () =>
+      card(
+        '資金效率 · B 策略',
+        '<p>沿用本戶口的股票池及起始資金，測試至 ' +
+          r.last +
+          '。每年末及最後一天平倉，每段至少兩個交易日。八組情境各跑兩種滑點，只供研究。年息為固定假設，另有零息對照。</p><div class="strip"><label>假設現金年息（%） <input id="rate29" type="number" min="0.01" max="10" step="0.01" value="' +
+          (capitalStudy?.rate ?? 3) +
+          '"></label> ' +
+          button('capital', '比較 8 組設定') +
+          '</div>',
+      ) + '<div id="capital29"></div>',
+    () =>
+      card(
+        'V3.0 · 選股與核心組合',
+        '<p>日線截至 ' +
+          r.last +
+          '。掃描只使用該日收市前已知的數據。回測會比較原版、新排名、ETF 核心及混合組合。每段至少兩日，日線不足時只展示選股。研究不影響模擬持倉。</p><div class="row">' +
+          button('scan30', '只掃描股票') +
+          button('selection', '執行完整比較') +
+          '</div>',
+      ) + '<div id="selection30"></div>',
   ][tab]();
+  if (tab === 7 && selectionStudy) showSelection30($('selection30'), selectionStudy);
+  if (tab === 6 && capitalStudy) showCapital29($('capital29'), capitalStudy);
+  if (tab === 5 && validation) {
+    $('windows28').value = validation.window;
+    showValidation($('validation'), validation);
+  }
+
   if (tab === 4 && study) showStudy($('study'), study);
 
   $('warnings').textContent = r.warnings.join(' ') + ' 每邊滑點 0.05%，佣金為零，容許碎股。僅供研究。';
@@ -553,7 +626,14 @@ async function request(action, data = {}) {
   $('new').disabled = true;
   busy = true;
   const msg = $(action === 'create' ? 'error' : 'message');
-  msg.textContent = '處理中，下載日線可能需要數分鐘…';
+  msg.textContent =
+    action === 'selection' || action === 'scan30'
+      ? '正在計算選股排名及對照結果…'
+      : action === 'capital'
+        ? '正在比較八組資金配置及滑點…'
+        : action === 'validate'
+          ? '正在逐段測試及模擬 5,000 條路徑…'
+          : '處理中，下載日線可能需要數分鐘…';
   $('create').querySelector('.primary').disabled = true;
   try {
     const response = await fetch('/api', {
@@ -561,8 +641,30 @@ async function request(action, data = {}) {
       headers: { 'Content-Type': 'application/json', 'X-Paper': '2.6' },
       body: JSON.stringify({ action, id: r?.id, rev: r?.rev, ...data }),
     });
-    const result = await response.json();
+    let result = await response.json();
     if (!response.ok) throw Error(result.error);
+    if (action === 'selection' || action === 'scan30') {
+      selectionStudy = result;
+      msg.textContent = '研究已儲存，模擬戶口維持不變。';
+      if (tab === 7) showSelection30($('selection30'), result);
+      return;
+    }
+    if (action === 'capital') {
+      capitalStudy = result;
+      msg.textContent = '研究已完成，沒有改動模擬戶口。';
+      if (tab === 6) {
+        $('rate29').value = result.rate;
+        showCapital29($('capital29'), result);
+      }
+      return;
+    }
+    if (action === 'validate') {
+      validation = result;
+      validation.window = data.train + ',' + data.test;
+      msg.textContent = '已儲存驗證紀錄，路徑可於終端查看。';
+      if (tab === 5) showValidation($('validation'), validation);
+      return;
+    }
     if (action === 'compare') {
       study = result;
       msg.textContent = '';
@@ -570,6 +672,13 @@ async function request(action, data = {}) {
       return;
     }
     study = null;
+    selectionStudy = null;
+    capitalStudy = null;
+    validation = null;
+    if (result.id !== r?.id) arm = 'A';
+    group = result.portfolios ? result : null;
+    if (group) result = armView(arm);
+
     if (result.id !== r?.id) {
       draft = '';
       auto = false;
@@ -607,7 +716,7 @@ function exportData(type) {
   );
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'Backtest-2.7-' + r.last + '.' + type;
+  a.download = 'Backtest-3.0-' + r.last + '.' + type;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
@@ -620,7 +729,19 @@ document.querySelectorAll('nav button').forEach(
       }
     }),
 );
+function armView(id) {
+  const { portfolios, tracking, ...meta } = group;
+  return { ...portfolios[id], ...meta };
+}
 document.onclick = async (e) => {
+  if (e.target.dataset.arm && group && !busy) {
+    arm = e.target.dataset.arm;
+    r = armView(arm);
+    filter = '';
+    render();
+    return;
+  }
+
   const go = e.target.dataset.go;
   if (!go || !r || busy) return;
   if (/^\d$/.test(go)) {
@@ -644,6 +765,25 @@ document.onclick = async (e) => {
     r = preview[index];
     render();
     return;
+  }
+  if (go === 'selection' || go === 'scan30') {
+    selectionStudy = null;
+    $('selection30').replaceChildren();
+    return request(go);
+  }
+  if (go === 'capital') {
+    const field = $('rate29');
+    field.required = true;
+    if (!field.reportValidity()) return;
+    $('capital29').replaceChildren();
+    capitalStudy = null;
+    return request('capital', { rate: field.valueAsNumber });
+  }
+  if (go === 'validate') {
+    const [train, test] = $('windows28').value.split(',').map(Number);
+    validation = null;
+    $('validation').replaceChildren();
+    return request('validate', { train, test });
   }
   if (go === 'compare') return request('compare', { split: $('split').value });
   if (go === 'note') return request('note', { note: draft });
@@ -669,6 +809,7 @@ $('mode').onchange = () => {
     el.querySelector('input,select').disabled = el.hidden;
   });
   $('hint').textContent = {
+    seed: '請選擇 A/B/C 起始 JSON。每戶資金固定為 US$100,000。匯入後可按「更新日線」經 Yahoo 補回缺少的完整交易日。',
     demo: '生成合成行情，只供測試操作。',
     replay: '請提供開始日前至少 51 個交易日的 SPY，所有代號尾日須一致。',
     file: '請提供截至 ' + r.latest + ' 的日線及至少 51 個交易日預熱。下次更新須包含上次尾日。',
@@ -687,7 +828,7 @@ $('create').onsubmit = async (e) => {
   }
 };
 if (preview) {
-  document.querySelector('nav button:last-child').hidden = true;
+  document.querySelectorAll('nav button:nth-child(n+5)').forEach((el) => (el.hidden = true));
   r = preview[index];
   $('message').textContent = '';
   render();

@@ -1,0 +1,14 @@
+{
+ "version":"3.2","base":"074612655d3b29feea65046d927f688053138b5d",
+ "sample":"Reused history only. 2018–20 warmup and initial rolling history. Compare 2021–24. Never access forward accounts.",
+ "reference":"S fixed 60% split between SPY and QQQ each January. Keep frozen P. No automatic promotion.",
+ "data":"Link only four issuer-verified ticker changes with consecutive membership. Rerun unchanged P first. No inferred delisting value or current financials.",
+ "primary":"Does reopening previously blocked P entries on a recovery beat linked P? Reopen at half risk only when the adaptive regime is no longer bear. Allow all bear signals at half risk as a separate diagnostic.",
+ "secondary":"Rank tilt 25% to 20-day French sector strength, 25% to within-sector excess momentum or 12.5% each. Lag industry information five sessions. Exploratory only.",
+ "independent":"Monthly top ten by prior 126-to-21 session price momentum, active and continuous at signal. Next open, 35% target, no leverage, liquidate before repurchase. Compare to 200 seeded random baskets and same exposure ETFs.",
+ "stability":"Only 8/12 holdings around 10, and 105/147 days around 126, independently. No optimization.",
+ "walk":"For P, Reopen and Adaptive choose by trailing 3 calendar years double-cost Sharpe, minimum 100 trades, lower DD tiebreak. Apply the next year. No prospective claims.",
+ "stress":"5/10bp each side, 1000 paired 20-session circular block bootstraps. Drop best 1/3/5 fills with replacement candidates and each traded security in turn for linked P, Reopen, Momentum. Fixed environmental series.",
+ "signal":"Primary 20 sessions net of 5bp each way vs equal SPY/QQQ over identical dates. Also 5/10/40. Report median, tails and daily-clustered excess. No stop in diagnostic labels.",
+ "decision":"No changes to S/P or accounts. Require CAGR >=15%, MDD <=20%, Sharpe >=1, PF >=1.5, positive matched excess at both costs, positive stressed CAGR and positive 5th percentile matched spread for further review."
+}

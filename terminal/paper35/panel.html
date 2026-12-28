@@ -1,0 +1,64 @@
+<!doctype html><html lang="zh-HK"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper Lab · V3.5</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f6;color:#122b35;font:15px/1.55 system-ui,sans-serif}aside{position:fixed;inset:0 auto 0 0;width:224px;padding:28px 16px;background:#102a36;color:white;overflow:auto}h2{margin:0 10px 22px;font-size:21px}small,.muted{color:#5b7178;font-size:13px}aside small{color:#89d5c0}button,select,input{font:inherit;border:1px solid #cad8dc;border-radius:7px;color:inherit;background:white;padding:7px 10px;max-width:100%}button{cursor:pointer}button:hover{background:#d8ebe6;color:#123}nav button{display:block;background:none;border:0;width:100%;text-align:left;font-size:14px;padding:9px;color:#c9d8df}nav .active{color:#fff;background:#205562}nav span{color:#81c9ba;font:12px monospace;margin-right:13px}main{margin-left:224px;padding:30px clamp(18px,3vw,56px)}header,.bar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}h1{font-size:27px;margin:0}h3{margin:0 0 12px;font-size:17px}.tag{background:#faebd2;color:#875119;font-size:13px;border-radius:20px;padding:5px 12px}.bar{justify-content:flex-start;margin:18px 0;font-size:13px}.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}article,.tile{background:white;border-radius:12px;padding:19px;border:1px solid #dce5e7;min-width:0}article{margin:16px 0;overflow:auto}.tile strong{display:block;font-size:24px;line-height:1.8;overflow-wrap:anywhere}.empty{text-align:center;padding:46px 10px;background:repeating-linear-gradient(0deg,#f8fafb,#f8fafb 39px,#edf2f3 40px);border-radius:7px;color:#506b75}.empty b{display:block;color:#214762;font-size:18px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:13px}td,th{padding:10px 12px;text-align:left;white-space:nowrap;border-bottom:1px solid #e7eded}th{color:#4c6a74;background:#f3f6f7}code{overflow-wrap:anywhere}progress{width:100%;accent-color:#138575}select{background:#fff}.primary{background:#116f67;color:white;border:1px solid #116f67}iframe{width:100%;height:82vh;border:0}footer{font-size:12px;color:#526871;margin:20px 0}svg{width:100%}#archive{display:none}body.history main{padding:9px}body.history #workspace{display:none}body.history #archive{display:block}details{margin:12px 0}pre{white-space:pre-wrap}
+@media(max-width:860px){aside{position:static;width:100%;padding:12px}nav{display:flex;overflow:auto;white-space:nowrap}h2{margin:0 6px 8px}main{margin:0;padding:16px}header{gap:6px}h1{font-size:22px}.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.tile,article{padding:12px}.tile strong{font-size:19px}.bar{gap:7px}nav button{width:auto;flex-shrink:0}}
+</style>
+<aside><h2>◈ &nbsp;Paper Lab &nbsp;<small>V3.5</small></h2><nav></nav></aside>
+<main><div id="workspace">
+<header><div><small id="mode">FORWARD PAPER TRADING</small><h1></h1></div><span class="tag" id="health"></span></header>
+<div class="bar"><label>帳戶 <select id="acct"></select></label><label>基準 <select id="bench"></select></label><select id="kind"><option value="FORWARD">真正前瞻</option><option value="RECONSTRUCTED">重建紀錄</option></select>
+<input type="date" id="start" aria-label="開始"><input type="date" id="end" aria-label="結束"><button id="csv">CSV</button><button id="json">JSON</button></div>
+<section></section>
+<footer></footer></div><div id="archive"><header><b>HISTORICAL BACKTEST · V3.4</b><button onclick="go(0)">返回前瞻</button></header><div id="old"></div></div></main>
+<script>
+const data=/*DATA*/, archive=/*ARCHIVE*/;
+const $=s=>document.querySelector(s),esc=x=>String(x??'N/A').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const labels=['系統總覽','模擬帳戶','淨值曲線','現有持倉','待執行指令','模擬成交','每日訊號','風險監察','策略比較','數據質素','自動化健康','驗證進度','歷史研究 V3.4'];
+let page=0, selected=[], exported=[];
+const accounts=Object.keys(data.streams);
+for(let id of ['acct','bench'])$('#'+id).innerHTML=accounts.map(k=>'<option>'+esc(k)+'</option>').join('');
+$('#acct').value='ETFtrend_1';$('#bench').value='Mix_1';
+$('nav').innerHTML=labels.map((t,i)=>'<button onclick="go('+i+')"><span>'+String(i+1).padStart(2,'0')+'</span>'+t+'</button>').join('');
+function go(i){page=i;document.body.classList.toggle('history',i===12);document.querySelectorAll('nav button').forEach((b,j)=>b.classList.toggle('active',j===i));
+if(i===12){if(!$('#old').children.length){if(archive){const f=document.createElement('iframe');f.setAttribute('sandbox','allow-scripts allow-downloads');f.srcdoc=archive;$('#old').append(f)}else $('#old').textContent='請將 Backtest_V34.html 放入私人狀態資料夾並重新產生頁面。'}return}draw()}
+const num=x=>Number.isFinite(x)?x.toLocaleString('en-US',{maximumFractionDigits:2}):'N/A',pct=x=>Number.isFinite(x)?num(x*100)+'%':'N/A';
+const card=(label,value,note='')=>'<div class="tile"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong><small>'+esc(note)+'</small></div>';
+const box=(label,body)=>'<article><h3>'+esc(label)+'</h3>'+body+'</article>';
+const empty='<div class="empty"><b>尚無可顯示紀錄</b>未有合資格資料，數值保留為 N/A。</div>';
+function table(cols,rows){return rows.length?'<table><tr>'+cols.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</table>':empty}
+function filtered(k){return data.streams[k].rows.filter(a=>a.origin===$('#kind').value&&(!$('#start').value||a.day>=$('#start').value)&&(!$('#end').value||a.day<=$('#end').value))}
+function total(a){return a.some(x=>x.n)?a.reduce((v,b)=>v*(1+b.ret),1)-1:null}
+function chart(a,b){
+if(!a.some(x=>x.n))return empty;
+const aligned=new Map(b.map(x=>[x.day,x.nav])),v=a.map(x=>x.nav),v2=a.map(x=>aligned.get(x.day));
+let all=v.concat(v2.filter(Number.isFinite)),hi=Math.max(...all),lo=Math.min(...all);
+function line(values,color){return values.map((y,i)=>Number.isFinite(y)?'<circle fill="'+color+'" cx="'+(30+640*i/Math.max(a.length-1,1))+'" cy="'+(180-145*(y-lo)/(hi-lo||1))+'" r="3"><title>'+esc(a[i].day)+' USD '+num(y)+'</title></circle>':'').join('')+'<polyline stroke="'+color+'" stroke-width="2" fill="none" points="'+values.map((y,i)=>[30+640*i/Math.max(a.length-1,1),180-145*(y-lo)/(hi-lo||1)].join(',')).join(' ')+'"/>'}
+return 'USD '+num(lo)+' — '+num(hi)+' · 綠色為所選帳戶，金色為同期基準。<svg viewBox="0 0 700 200">'+line(v,'#0a8a7c')+(v2.every(Number.isFinite)?line(v2,'#d09631'):'')+'</svg>'+esc(a[0].day)+' — '+esc(a.at(-1).day)}
+const metricLabels={equity:'淨值 USD',dayPL:'日損益',weekPL:'本週損益',monthPL:'本月損益',total:'總回報',CAGR:'年化回報',volatility:'年化波幅',maxDD:'最大回撤',Sharpe:'Sharpe',Sortino:'Sortino',Calmar:'Calmar',profitFactor:'Profit factor',winRate:'賣出勝率',avgWin:'平均盈利',avgLoss:'平均虧損',expectancy:'每次賣出期望值',turnover:'成交額 / 平均資產',avgExposure:'平均曝險',fees:'累計成本',excess:'超額回報 vs Mix',corr63:'滾動相關 20–63 日',beta:'Beta',residualDaily:'每日風險調整殘差',perExposure:'曝險調整回報',realized:'已實現（扣費）',unrealized:'未實現（扣費）',interest:'利息',dividends:'股息再投資'};
+function draw(){
+const k=$('#acct').value,j=$('#bench').value,s=data.streams[k],r=data.registry[k],a=filtered(k),b=filtered(j),v=a.at(-1),fwd=$('#kind').value==='FORWARD',m=fwd?s.metrics:{},old=s.rows.at(-1),n=s.progress;
+selected=a;exported=a;let h='';
+$('h1').textContent=labels[page];$('#mode').textContent=fwd?'FORWARD PAPER TRADING':'RECONSTRUCTED OBSERVATIONS';
+$('#health').textContent=data.last?'排程狀態請核對 Actions':'等待首份驗證日結 · 排程未核實';
+const stale=old&&Date.parse(data.created)-Date.parse(old.decisionUTC)>36*3600000;
+$('footer').textContent='快照 UTC '+data.created+' · 最後接受 '+(data.last||'N/A')+' · 時效 '+(old?(stale?'逾 36 小時，請核對假期':old.day):'N/A')+' · _1 標準成本 / _2 雙倍 · 模擬成交，無券商連線';
+const top='<div class="grid">'+card('所選淨值 USD',num(v?.nav),v?.day||'未開始')+card('期間回報',pct(total(a)),k)+card('真實前瞻日數',n+' / 252','不含建檔日')+card('登記帳簿',accounts.length,'10 組 × 2 成本')+'</div>';
+if(page===0||page===2)h=top+box('淨值 Equity · '+k+' / '+j,chart(a,b));
+if(page===0)h+=box('觀察規則','每個新帳戶起始資金 USD 100,000。首日只記錄決定，下一交易日才模擬成交。Band1 及 Weekly200 只作研究觀察。<progress value="'+n+'" max="252"></progress>')+box('資料分隔','歷史研究 HISTORICAL BACKTEST 可在選單開啟。HISTORICAL REPLAY 及 TEST FIXTURES 只用作測試。重建紀錄獨立顯示，唔計入前瞻。');
+if(page===1)h=box('全部帳戶 · 同一成本層可直接比較相同起點',table(['帳戶','類別','起點','最近','USD','現金','進度'],accounts.map(id=>{let q=filtered(id);return [id,data.registry[id].researchOnly?'只供觀察':'基準',q[0]?.day,q.at(-1)?.day,num(q.at(-1)?.nav),num(q.at(-1)?.cash),data.streams[id].progress]})))+box('鎖定設定','<code>'+esc(JSON.stringify(r))+'</code>');
+if(page===3)h=box('持倉 · '+(v?.day||'N/A'),table(['代號','股數','收市','成本 USD','市值','比重','行業'],Object.entries(v?.positions||{}).map(([t,u])=>[t,num(u.quantity),num(u.price),num(u.basis),num(u.quantity*u.price),pct(u.quantity*u.price/v.nav),v.sector[t]])));
+if(page===4)h=box('待執行目標 · 下一開市',v&&(v.pending.weights!=null||v.pending.exit?.length)?'<code>'+esc(JSON.stringify(v.pending))+'</code>':empty);
+if(page===5)h=box('Simulated fills · 預期價為決策收市參考',table(['日期','代號','股數','預期','模擬','費用','已實現'],a.flatMap(x=>x.fills.map(t=>[x.day,t.symbol,num(t.quantity),num(t.expected),num(t.simulated),num(t.fee),num(t.pnl)]))))+box('公司行動',table(['日期','事件'],a.flatMap(x=>x.events.map(t=>[x.day,JSON.stringify(t)]))));
+if(page===6)h=box('收市決定 · null 代表維持倉位',table(['日期','決策 UTC','指令','快照 SHA-256'],a.map(x=>[x.day,x.decisionUTC,JSON.stringify(x.pending),x.packet])));
+if(page===7)h='<div class="grid">'+card('回撤',pct(v?.dd))+card('總 / 淨曝險',pct(v?.exposure))+card('現金使用率',pct(v?.exposure))+card('日回報',pct(v?.ret))+'</div>'+box('最新帳戶風險 · 只作監察',old&&old.origin===$('#kind').value?esc(s.risks.join(' · ')||'未觸發警示'):empty)+box('門檻','回撤達 10% 提醒，15% 升級，20% 嚴重。只記錄風險，唔會更改交易。');
+if(page===8){let rr=accounts.map(id=>{const q=filtered(id),t=total(q),u=total(b);return[id,pct(t),pct(t!=null&&u!=null&&q.length===b.length&&q.every((x,i)=>x.day===b[i].day&&x.n===b[i].n)?t-u:null),pct(q.length?Math.max(...q.map(x=>x.dd)):null)]});
+h=box('所選期間 · 回撤沿用帳戶歷史高位',table(['策略','回報','相對 '+j,'最大回撤'],rr))+box('整段真正前瞻 · 固定同成本 Mix 基準，不套用日期篩選',table(['指標','數值'],Object.entries(metricLabels).map(([z,l])=>[l,['total','maxDD','CAGR','volatility','avgExposure','excess','winRate','perExposure'].includes(z)?pct(m[z]):num(m[z])]))+'年化指標至少需要 126 日。費用已反映於盈虧。')}
+if(page===9)h=box('操作異常 · 最近 120 項，保留已修正紀錄',table(['日','帳戶','原因','UTC'],data.errors))+box('已驗證來源',table(['交易日','來源','資料指紋'],a.map(x=>[x.day,x.source,x.packet])));
+if(page===10)h=box('任務健康 · 需另核對 GitHub Actions',table(['記錄 UTC','交易日','狀態'],data.runs))+box('預定檢查','美東交易日 21:37 及 23:37 UTC。日誌只反映本帳簿收到嘅更新。');
+if(page===11)h=top+box('檢查點 · 只限真正前瞻',table(['日數','狀態'],[63,126,189,252].map(i=>[i,data.checks.find(x=>x[0]===k&&x[1]===i&&n>=i)?.[2].classification||'等待中'])))+data.checks.filter(x=>x[0]===k&&x[1]<=n).map(x=>box(x[1]+' 日','<pre>'+esc(JSON.stringify(x[2],null,2))+'</pre>')).join('');
+$('section').innerHTML=h}
+function save(format){let body=JSON.stringify({account:$('#acct').value,origin:$('#kind').value,rows:selected});if(format==='csv'){let cols=['day','n','nav','cash','pnl','ret','dd','exposure','fees','interest','dividends','origin','packet'];body=[cols.join(','),...selected.map(a=>cols.map(c=>a[c]).join(','))].join('\n')}
+const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([body],{type:'text/'+format}));l.download=$('#acct').value+'_'+$('#kind').value+'.'+format;l.click();setTimeout(()=>URL.revokeObjectURL(l.href),5000)}
+document.querySelectorAll('select,input').forEach(e=>e.onchange=draw);$('#csv').onclick=()=>save('csv');$('#json').onclick=()=>save('json');go(0);
+</script></html>

@@ -1,0 +1,5 @@
+__pycache__/
+*.sqlite*
+*.db*
+inbox/
+Backtest_V35.html
